@@ -1,4 +1,4 @@
-# Play listing and review answers for version 1.1.0
+# Play listing and review answers for version 1.2.0
 
 ## Short description (80 max)
 
@@ -12,6 +12,9 @@ KEY FEATURES
 
 📍 Live map
 See where your squad is on an illustrated festival map while they have the app open and location switched on.
+
+🎪 Two festivals
+Maps for Beat-Herder and Kendal Calling. The app shows whichever is on or coming up next, and you can switch in Profile. One squad and one pass work at both.
 
 👯 Squads
 Create a squad and invite your friends. Only the squad leader needs a pass. Everyone they invite joins free.
@@ -32,7 +35,7 @@ Poor signal, or don't want to use GPS? Tap Check In and pick where you are.
 Hide your location for 1 hour whenever you want some time to yourself.
 
 ⛺ Festival essentials
-Find water taps and the med tent, and drop a pin on your tent.
+Find water taps and drop a pin on your tent.
 
 PASSES
 Squad leaders buy a one-time pass that lasts 30 days. It does not renew and there is no subscription. Coming back next year? Just buy another pass.
@@ -42,8 +45,12 @@ Only friends and squad members you accept can see your location. You can delete 
 
 Using GPS for long periods drains your battery, so bring a power bank.
 
+Herd Search is an independent app. It is not affiliated with or endorsed by Beat-Herder, Kendal Calling or their organisers.
+
 ## What's new (500 max)
 
+- New: Kendal Calling map, alongside Beat-Herder
+- Pinch to zoom and drag to move around the map
 - Google sign-in now works inside the app
 - New: sign in with email
 - Passes can be bought through Google Play, and bought again each year
@@ -93,7 +100,7 @@ The vote button reads "F*** That" (censored), so declare mild or censored langua
 | pass_festival_30d | Festival Group, 30 days | £15.99 |
 | personalise_package | Personalise Package | £3.99 |
 
-These can only be created after a build with billing is uploaded (use internal testing).
+Created and active in Play Console since 29 December 2026. Prices include UK VAT; type the pre-VAT amount into Play Console's bulk price form.
 
 ## Screenshots
 
