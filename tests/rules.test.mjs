@@ -52,6 +52,9 @@ test('nobody can give themselves a pass, friends or someone else\'s squad', asyn
         await assertFails(updateDoc(me, change));
     }
     await assertSucceeds(updateDoc(me, { location: { x: 0.5, y: 0.5 }, currentArea: 'Toil Trees', lastUpdate: 2 }));
+    await assertSucceeds(updateDoc(me, { location: { x: 0.5, y: 0.5, festivalId: 'kendal-calling' }, currentArea: 'Parklands', lastUpdate: 3 }));
+    await assertSucceeds(updateDoc(me, { festivalPreference: 'kendal-calling' }));
+    await assertFails(updateDoc(doc(as('bob'), 'users/mallory'), { festivalPreference: 'beat-herder' }));
 });
 
 test('a sender cannot rewrite their request to look like it came from the victim', async () => {

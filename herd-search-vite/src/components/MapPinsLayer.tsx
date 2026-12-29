@@ -1,28 +1,28 @@
 import React from 'react';
 import type { Point } from '../contexts/AuthContext';
 import type { TentPin } from '../utils/mapGeometry';
+import type { MapView } from '../festivals/festivals';
 
 interface MapPinsLayerProps {
-    tentPin?: TentPin | null;
+    /** The part of the map on screen. */
+    view: MapView;
     isPlacingTent: boolean;
     onPlaceTentAt: (pos: Point) => void;
     onCancelPlacement: () => void;
-    onClickTentPin: () => void;
 }
 
 const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
-    tentPin,
+    view,
     isPlacingTent,
     onPlaceTentAt,
     onCancelPlacement,
-    onClickTentPin,
 }) => {
     const handleOverlayTap = (e: React.MouseEvent<HTMLDivElement>) => {
         e.stopPropagation();
         const rect = e.currentTarget.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
-        const x = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / rect.width));
-        const y = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / rect.height));
+        const x = Math.max(0.01, Math.min(0.99, view.x + view.size * (e.clientX - rect.left) / rect.width));
+        const y = Math.max(0.01, Math.min(0.99, view.y + view.size * (e.clientY - rect.top) / rect.height));
         onPlaceTentAt({ x, y });
     };
 
@@ -89,65 +89,65 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
                     </button>
                 </div>
             )}
-
-            {/* Private Tent Pin */}
-            {tentPin && (
-                <button
-                    type="button"
-                    aria-label="My Tent Pin"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onClickTentPin();
-                    }}
-                    style={{
-                        position: 'absolute',
-                        left: `${Math.max(2, Math.min(98, tentPin.x * 100))}%`,
-                        top: `${Math.max(2, Math.min(98, tentPin.y * 100))}%`,
-                        transform: 'translate(-50%, -50%)',
-                        zIndex: 18,
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                    }}
-                >
-                    <span
-                        style={{
-                            width: '32px',
-                            height: '32px',
-                            borderRadius: '50%',
-                            background: 'rgba(255, 183, 77, 0.95)',
-                            border: '2px solid #fff',
-                            boxShadow: '0 2px 10px rgba(0,0,0,0.65)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '1rem',
-                        }}
-                    >
-                        ⛺
-                    </span>
-                    <span
-                        style={{
-                            marginTop: '3px',
-                            background: 'rgba(0,0,0,0.82)',
-                            color: '#ffb74d',
-                            fontSize: '0.68rem',
-                            fontWeight: 700,
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            whiteSpace: 'nowrap',
-                        }}
-                    >
-                        My Tent
-                    </span>
-                </button>
-            )}
         </>
     );
 };
+
+/** Goes inside the map layer, so it moves with the map. */
+export const TentPinMarker = ({ tentPin, onClick }: { tentPin: TentPin; onClick: () => void }) => (
+    <button
+        type="button"
+        aria-label="My Tent Pin"
+        onClick={(e) => {
+            e.stopPropagation();
+            onClick();
+        }}
+        style={{
+            position: 'absolute',
+            left: `${Math.max(2, Math.min(98, tentPin.x * 100))}%`,
+            top: `${Math.max(2, Math.min(98, tentPin.y * 100))}%`,
+            transform: 'translate(-50%, -50%)',
+            zIndex: 18,
+            background: 'none',
+            border: 'none',
+            padding: 0,
+            cursor: 'pointer',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+        }}
+    >
+        <span
+            style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '50%',
+                background: 'rgba(255, 183, 77, 0.95)',
+                border: '2px solid #fff',
+                boxShadow: '0 2px 10px rgba(0,0,0,0.65)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '1rem',
+            }}
+        >
+            ⛺
+        </span>
+        <span
+            style={{
+                marginTop: '3px',
+                background: 'rgba(0,0,0,0.82)',
+                color: '#ffb74d',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                padding: '2px 6px',
+                borderRadius: '4px',
+                whiteSpace: 'nowrap',
+            }}
+        >
+            My Tent
+        </span>
+    </button>
+);
 
 export default MapPinsLayer;

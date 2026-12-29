@@ -1,13 +1,6 @@
 import { getDb, getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
 import { dispatchPushToUsers } from '../send-notification.js';
-
-// Default Beat-Herder 2026 festival calendar (Europe/London local dates); overridable via /config/festival
-const DEFAULT_FESTIVAL_DAYS = {
-    Thursday: '2026-07-16',
-    Friday: '2026-07-17',
-    Saturday: '2026-07-18',
-    Sunday: '2026-07-19',
-};
+import { parseScheduleKey, resolveActiveFestivalDay } from '../_lib/festivals.js';
 
 function getLondonNowParts(now = new Date()) {
     const formatter = new Intl.DateTimeFormat('en-GB', {
@@ -37,21 +30,6 @@ function getFestivalActMinutesFromDayStart(timeStr) {
     return adjustedHour * 60 + m;
 }
 
-function resolveActiveFestivalDay(festivalDays, londonNow) {
-    const { dateStr, hour } = londonNow;
-    const entries = Object.entries(festivalDays);
-    if (hour < 9) {
-        // After midnight belongs to the previous calendar date's festival day
-        const prev = new Date(`${dateStr}T12:00:00Z`);
-        prev.setUTCDate(prev.getUTCDate() - 1);
-        const prevDateStr = prev.toISOString().slice(0, 10);
-        const match = entries.find(([, d]) => d === prevDateStr);
-        return match ? match[0] : null;
-    }
-    const match = entries.find(([, d]) => d === dateStr);
-    return match ? match[0] : null;
-}
-
 export default async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'POST') {
         res.setHeader('Allow', 'GET, POST');
@@ -73,14 +51,10 @@ export default async (req, res) => {
 
     try {
         const configSnap = await db.collection('config').doc('festival').get();
-        const festivalDays = configSnap.exists && configSnap.data()?.days
-            ? configSnap.data().days
-            : DEFAULT_FESTIVAL_DAYS;
-
         const londonNow = getLondonNowParts(new Date());
-        const activeDay = resolveActiveFestivalDay(festivalDays, londonNow);
+        const active = resolveActiveFestivalDay(configSnap.exists ? configSnap.data() : null, londonNow);
 
-        if (!activeDay) {
+        if (!active) {
             return res.status(200).json({
                 ok: true,
                 activeDay: null,
@@ -108,10 +82,11 @@ export default async (req, res) => {
 
             for (const [slotKey, item] of Object.entries(schedule)) {
                 if (!item || typeof item !== 'object') continue;
-                const [dayPart, timePart] = slotKey.split('-');
-                if (dayPart !== activeDay) continue;
+                const slot = parseScheduleKey(slotKey);
+                if (!slot || slot.festivalId !== active.festivalId || slot.day !== active.day) continue;
+                const timePart = slot.time;
 
-                const uniqueReminderId = `${festivalDays[activeDay]}:${slotKey}`;
+                const uniqueReminderId = `${active.date}:${slotKey}`;
                 if (alreadyReminded.has(uniqueReminderId)) continue;
 
                 const actMinutes = getFestivalActMinutesFromDayStart(timePart);
@@ -152,7 +127,8 @@ export default async (req, res) => {
 
         return res.status(200).json({
             ok: true,
-            activeDay,
+            activeDay: active.day,
+            festivalId: active.festivalId,
             londonNow,
             sent: totalSent,
         });

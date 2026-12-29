@@ -4,6 +4,8 @@ import type { UserData } from '../contexts/AuthContext';
 import ScheduleModal from './modals/ScheduleModal';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
+import { currentOrNextEdition, scheduleForFestival, type FestivalId } from '../festivals/calendar';
+import { FESTIVALS } from '../festivals/festivals';
 
 // Schedule item structure
 interface ScheduleItem {
@@ -18,6 +20,7 @@ interface UserSchedule {
 }
 
 interface ScheduleTabProps {
+    festivalId: FestivalId;
     userData: UserData;
     squadMembers: UserData[];
     selectedUser: UserData | null;
@@ -33,9 +36,9 @@ const DAY_INDEX = {
     'Sunday': 3
 };
 
-const getAbsoluteMinutesForDate = (date: Date) => {
-    // Start of Beat-Herder Thursday 09:00 BST (+01:00)
-    const startOfThursday = new Date('2026-07-16T09:00:00+01:00');
+const getAbsoluteMinutesForDate = (date: Date, festivalId: FestivalId) => {
+    // Thursday 09:00 BST (+01:00) of the festival that is on, or its next one
+    const startOfThursday = new Date(`${currentOrNextEdition(date, festivalId).thursday}T09:00:00+01:00`);
     const diffMs = date.getTime() - startOfThursday.getTime();
     return diffMs / (60 * 1000);
 };
@@ -51,6 +54,7 @@ const getAbsoluteMinutesForItem = (day: 'Thursday' | 'Friday' | 'Saturday' | 'Su
 };
 
 export default function ScheduleTab({
+    festivalId,
     userData,
     squadMembers,
     selectedUser,
@@ -67,7 +71,7 @@ export default function ScheduleTab({
         setLoading(true);
         const unsub = onSnapshot(doc(db, 'users', targetUser.uid), (docSnap) => {
             if (docSnap.exists()) {
-                setSchedule(docSnap.data().schedule || {});
+                setSchedule(scheduleForFestival<ScheduleItem>(docSnap.data().schedule, festivalId));
             } else {
                 setSchedule({});
             }
@@ -78,7 +82,7 @@ export default function ScheduleTab({
         });
 
         return () => unsub();
-    }, [targetUser.uid]);
+    }, [targetUser.uid, festivalId]);
 
     // Build unique list of dropdown options (current user first, then other squad members)
     const dropdownMembers = [
@@ -114,7 +118,7 @@ export default function ScheduleTab({
         const items = Object.values(schedule);
         if (items.length === 0) return null;
 
-        const currentAbsoluteMinutes = getAbsoluteMinutesForDate(new Date());
+        const currentAbsoluteMinutes = getAbsoluteMinutesForDate(new Date(), festivalId);
 
         const upcoming = items
             .map(item => ({
@@ -146,7 +150,7 @@ export default function ScheduleTab({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <FaCalendarAlt color="var(--primary)" size={20} />
                     <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 'bold', background: 'linear-gradient(45deg, var(--primary), var(--secondary))', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-                        Festival Schedules
+                        {FESTIVALS[festivalId].name} Schedules
                     </h2>
                 </div>
 
@@ -232,7 +236,8 @@ export default function ScheduleTab({
             {/* Schedule Body */}
             <div style={{ flex: 1, overflowY: 'auto' }}>
                 <ScheduleModal
-                    key={targetUser.uid}
+                    key={`${targetUser.uid}-${festivalId}`}
+                    festivalId={festivalId}
                     userData={userData}
                     viewingUser={targetUser}
                     showAlert={showAlert}

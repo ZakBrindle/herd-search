@@ -58,7 +58,7 @@ export default function TermsOfService() {
 
                 <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>2. Nature of Service &amp; Disclaimers</h2>
                 <p style={{ color: 'var(--text-muted)' }}>
-                    Herd Search is an independent companion application created to help festival attendees locate friends and coordinate meetups. We are not affiliated with, endorsed by, or officially connected to Beat-Herder Festival or its organisers.
+                    Herd Search is an independent companion application created to help festival attendees locate friends and coordinate meetups. We are not affiliated with, endorsed by, or officially connected to Beat-Herder Festival, Kendal Calling or their organisers.
                 </p>
                 <p style={{ color: 'var(--text-muted)' }}>
                     <strong style={{ color: '#ffb74d' }}>Important:</strong> GPS accuracy, push notifications, and real-time updates depend on device hardware, browser permissions, and mobile network availability at crowded festival sites. Herd Search is provided &ldquo;as is&rdquo; without warranties of uninterrupted connectivity and must not be relied upon as an emergency service.

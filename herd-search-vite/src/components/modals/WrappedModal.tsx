@@ -22,6 +22,8 @@ interface WrappedModalProps {
     friendsData: UserData[];
     onClose: () => void;
     isFestival?: boolean;
+    /** Missing when the weekend is not a known festival's. */
+    festivalName?: string;
 }
 
 const IGNORED_AREA_NAMES = new Set([
@@ -83,7 +85,7 @@ const formatDuration = (ms: number) => {
     return `${mins}m`;
 };
 
-const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose, isFestival = false }) => {
+const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose, isFestival = false, festivalName = 'Festival' }) => {
     const [slideIndex, setSlideIndex] = useState(0);
 
     useEffect(() => {
@@ -549,7 +551,7 @@ const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose
                         {slideIndex === 3 + activeDays.length && (
                             <div className="slide-content" style={{ width: '100%' }}>
                                 <div style={{ fontSize: '0.78rem', letterSpacing: '2px', textTransform: 'uppercase', color: '#03dac6', fontWeight: 700, marginBottom: '4px' }}>
-                                    Beat-Herder Weekend
+                                    {festivalName} Weekend
                                 </div>
                                 <h2 style={{ fontSize: '1.9rem', fontWeight: 900, margin: '0 0 20px' }}>The Recap</h2>
 

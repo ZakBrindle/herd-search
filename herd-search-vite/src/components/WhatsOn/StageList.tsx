@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { collection, getDocs, addDoc, deleteDoc, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
+import { festivalIdOf, type FestivalId } from '../../festivals/calendar';
+import { FESTIVALS } from '../../festivals/festivals';
 import { FaTrash, FaEdit, FaPlus } from 'react-icons/fa';
 
 export interface Stage {
@@ -10,28 +12,14 @@ export interface Stage {
     order: number;
 }
 
-const DEFAULT_STAGES = [
-    { name: 'Main Stage', imageUrl: '/area-logos/Main Stage.png' },
-    { name: 'Working Mens Club', imageUrl: '/area-logos/Working Mens Club.png' },
-    { name: 'Factory', imageUrl: '/area-logos/The Factory.png' },
-    { name: 'Bushrocker Hi-Fi', imageUrl: '/area-logos/Bushrocker Hi-Fi.png' },
-    { name: 'Toil Trees', imageUrl: '/area-logos/Toil Trees.png' },
-    { name: 'Garage', imageUrl: '/area-logos/Garage.png' },
-    { name: 'The Ring', imageUrl: '/area-logos/The Ring.png' },
-    { name: 'Fortress', imageUrl: '/area-logos/Fortress.png' },
-    { name: 'Sunrise', imageUrl: '/area-logos/Sunrise.png' },
-    { name: 'Launderette', imageUrl: '/area-logos/Launderette.png' },
-    { name: 'Bubba Gumma', imageUrl: '/area-logos/BubbaGumma.png' },
-    { name: 'Smoking Tentacles', imageUrl: '/area-logos/Smoking Tentacles.png' }
-];
-
 interface StageListProps {
+    festivalId: FestivalId;
     userData: any; // UserData type
     onSelectStage: (stage: Stage) => void;
     showAlert: (msg: string) => void;
 }
 
-export default function StageList({ userData, onSelectStage, showAlert }: StageListProps) {
+export default function StageList({ festivalId, userData, onSelectStage, showAlert }: StageListProps) {
     const [stages, setStages] = useState<Stage[]>([]);
     const [loading, setLoading] = useState(true);
     const [isEditing, setIsEditing] = useState(false);
@@ -46,25 +34,26 @@ export default function StageList({ userData, onSelectStage, showAlert }: StageL
     }, []);
 
     const loadStages = async () => {
+        const defaultStages = FESTIVALS[festivalId].stages;
+        // Stages saved before Kendal Calling was added have no festivalId and are Beat-Herder's
+        const readStages = async () => (await getDocs(collection(db, 'whats_on_stages'))).docs
+            .filter(d => festivalIdOf(d.data()) === festivalId)
+            .map(d => ({ id: d.id, ...d.data() } as Stage))
+            .sort((a, b) => (a.order || 0) - (b.order || 0));
         try {
-            const snap = await getDocs(collection(db, 'whats_on_stages'));
-            if (snap.empty) {
+            const saved = await readStages();
+            if (saved.length === 0) {
                 if (isAdmin) {
-                    const promises = DEFAULT_STAGES.map((stage, index) =>
-                        addDoc(collection(db, 'whats_on_stages'), { ...stage, order: index })
+                    const promises = defaultStages.map((stage, index) =>
+                        addDoc(collection(db, 'whats_on_stages'), { ...stage, festivalId, order: index })
                     );
                     await Promise.all(promises);
-                    const newSnap = await getDocs(collection(db, 'whats_on_stages'));
-                    const loaded = newSnap.docs.map(d => ({ id: d.id, ...d.data() } as Stage));
-                    loaded.sort((a, b) => (a.order || 0) - (b.order || 0));
-                    setStages(loaded);
+                    setStages(await readStages());
                 } else {
-                    setStages(DEFAULT_STAGES.map((s, index) => ({ ...s, id: `default-${index}`, order: index })));
+                    setStages(defaultStages.map((s, index) => ({ ...s, id: `default-${festivalId}-${index}`, order: index })));
                 }
             } else {
-                const loaded = snap.docs.map(d => ({ id: d.id, ...d.data() } as Stage));
-                loaded.sort((a, b) => (a.order || 0) - (b.order || 0));
-                setStages(loaded);
+                setStages(saved);
             }
         } catch (e) {
             console.error("Error loading stages", e);
@@ -86,6 +75,7 @@ export default function StageList({ userData, onSelectStage, showAlert }: StageL
                 showAlert("Stage updated");
             } else {
                 await addDoc(collection(db, 'whats_on_stages'), {
+                    festivalId,
                     name: newStageName,
                     imageUrl: newStageUrl,
                     order: stages.length

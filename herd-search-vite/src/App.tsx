@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import addFriendImg from './assets/addFriend.png';
 import inviteToSquadImg from './assets/inviteToSquad.png';
@@ -11,7 +11,7 @@ import { getAvatarUrl } from './utils/userUtils';
 import {
   getRedirectResult
 } from "firebase/auth";
-import { useAuth, type UserData, type Point } from './contexts/AuthContext';
+import { useAuth, type UserData, type UserLocation, type Point } from './contexts/AuthContext';
 import SupportSystem from './components/SupportSystem';
 import {
   doc, onSnapshot, setDoc, getDoc, updateDoc, collection,
@@ -31,7 +31,7 @@ import {
 } from './utils/notifications';
 import NotificationPromptModal from './components/modals/NotificationPromptModal';
 import NotificationSettingsCard from './components/NotificationSettingsCard';
-import MapPinsLayer from './components/MapPinsLayer';
+import MapPinsLayer, { TentPinMarker } from './components/MapPinsLayer';
 import MapActionModal from './components/modals/MapActionModal';
 import DevSuiteModal from './components/modals/DevSuiteModal';
 import { isPrimaryDevUser } from './utils/devAccess';
@@ -63,15 +63,28 @@ import WhatsOnTab from './components/WhatsOn/WhatsOnTab';
 import ScheduleTab from './components/ScheduleTab';
 import BillingPage from './pages/BillingPage';
 import { increment } from 'firebase/firestore';
+import FestivalPicker from './components/FestivalPicker';
+import MapViewControls from './components/MapViewControls';
+import { useMapGestures } from './hooks/useMapGestures';
+import {
+  festivalForDate, festivalIdOf, isFestivalPreference, resolveFestival, scheduleForFestival,
+  type FestivalId, type FestivalPreference,
+} from './festivals/calendar';
+import {
+  FESTIVALS, areasForFestival, demoWrappedDays, festivalForGps, gpsToMapPoint, mapImage, mapStyleFor, overlayImage,
+  WHOLE_MAP, closeUpFor, tentPinFor, withTentPin, type Calibrations, type FestivalArea, type MapView,
+} from './festivals/festivals';
 
 
-type Area = { id: string; name: string; polygon: Point[] };
+type Area = FestivalArea;
 type GPSBounds = {
   north: number; // Max Lat
   south: number; // Min Lat
   east: number;  // Max Lon
   west: number;  // Min Lon
 };
+
+const BUILT_IN_ZONES_MESSAGE = "These zones are built into the app. Run the zone seed script first, then you can edit them here.";
 
 const STATUS_EXPIRY_MS = 2 * 60 * 60 * 1000; // 2 hours
 
@@ -211,7 +224,22 @@ export default function App() {
   const { currentUser, userData, loading: authLoading, signOut } = useAuth();
   const [squadData, setSquadData] = useState<DocumentData | null>(null);
   const [friendsData, setFriendsData] = useState<UserData[]>([]);
-  const [areas, setAreas] = useState<Area[]>([]);
+  const [allAreas, setAllAreas] = useState<{ id: string; name: string; polygon: Point[] }[]>([]);
+  // Kept on the phone as well, so the choice works offline and before the new security rules are published
+  const [festivalPreference, setFestivalPreference] = useState<FestivalPreference>(() => {
+    const saved = localStorage.getItem('festivalPreference');
+    return isFestivalPreference(saved) ? saved : 'dynamic';
+  });
+  const [clock, setClock] = useState(() => Date.now());
+  const scheduledFestivalId = resolveFestival('dynamic', new Date(clock));
+  /** Festival being looked at. Where people are is separate: every saved position names its own festival. */
+  const festivalId = resolveFestival(festivalPreference, new Date(clock));
+  const festival = FESTIVALS[festivalId];
+  const areas = useMemo(() => areasForFestival(allAreas, festivalId), [allAreas, festivalId]);
+  const isOnThisMap = (user: { location?: UserLocation | null }) => festivalIdOf(user.location) === festivalId;
+  /** " · Kendal Calling" after an area name when it is not on the map being looked at. */
+  const otherFestivalLabel = (user: { location?: UserLocation | null }) =>
+    user.location && !isOnThisMap(user) ? ` · ${FESTIVALS[festivalIdOf(user.location)].name}` : '';
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [isDevMode, setIsDevMode] = useState(false);
   const [friendEmail, setFriendEmail] = useState('');
@@ -245,85 +273,15 @@ export default function App() {
 
   // Full Screen Zoom States & Refs
   const [isFullscreenMap, setIsFullscreenMap] = useState(false);
-  const [fullscreenZoom, setFullscreenZoom] = useState(100);
-  const [fullscreenPan, setFullscreenPan] = useState({ x: 0, y: 0 });
-  const [fullscreenMinZoom, setFullscreenMinZoom] = useState(100);
+  const [fullscreenView, setFullscreenView] = useState<MapView>(WHOLE_MAP);
+  // 85% leaves a margin, so perimeter zones like Glamping can be seen clear of the screen edge
+  const fullscreenGestures = useMapGestures({ view: fullscreenView, onChange: setFullscreenView, minZoom: 0.85, maxZoom: 6, fullscreen: true });
   const fullscreenCanvasRef = useRef<HTMLCanvasElement>(null);
   const fullscreenMapImageRef = useRef<HTMLImageElement>(null);
 
-  const isDraggingRef = useRef(false);
-  const isPinchingRef = useRef(false);
-  const dragStartRef = useRef({ x: 0, y: 0 });
-  const panStartRef = useRef({ x: 0, y: 0 });
-  const initialPinchDistRef = useRef(0);
-  const initialPinchZoomRef = useRef(100);
-  const hasMovedRef = useRef(false);
   const [gpsRefreshButtonText, setGpsRefreshButtonText] = useState<string | null>(null);
 
-  // Gesture Handlers for Fullscreen Map
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 2) {
-      isPinchingRef.current = true;
-      const t1 = e.touches[0];
-      const t2 = e.touches[1];
-      initialPinchDistRef.current = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-      initialPinchZoomRef.current = fullscreenZoom;
-    } else if (e.touches.length === 1) {
-      isDraggingRef.current = true;
-      dragStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-      panStartRef.current = { ...fullscreenPan };
-      hasMovedRef.current = false;
-    }
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (isPinchingRef.current && e.touches.length === 2) {
-      const t1 = e.touches[0];
-      const t2 = e.touches[1];
-      const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-      const ratio = dist / initialPinchDistRef.current;
-      setFullscreenZoom(Math.max(fullscreenMinZoom, Math.min(600, Math.round(initialPinchZoomRef.current * ratio))));
-    } else if (isDraggingRef.current && e.touches.length === 1 && !isPinchingRef.current) {
-      const dx = e.touches[0].clientX - dragStartRef.current.x;
-      const dy = e.touches[0].clientY - dragStartRef.current.y;
-      if (Math.hypot(dx, dy) > 5) {
-        hasMovedRef.current = true;
-      }
-      setFullscreenPan({ x: panStartRef.current.x + dx, y: panStartRef.current.y + dy });
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (e.touches.length < 2) {
-      isPinchingRef.current = false;
-    }
-    if (e.touches.length === 0) {
-      isDraggingRef.current = false;
-    }
-  };
-
-  const handlePointerDownFullscreen = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    if (isPinchingRef.current) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    isDraggingRef.current = true;
-    dragStartRef.current = { x: e.clientX, y: e.clientY };
-    panStartRef.current = { ...fullscreenPan };
-    hasMovedRef.current = false;
-  };
-
-  const handlePointerMoveFullscreen = (e: React.PointerEvent) => {
-    if (isDraggingRef.current && !isPinchingRef.current) {
-      const dx = e.clientX - dragStartRef.current.x;
-      const dy = e.clientY - dragStartRef.current.y;
-      if (Math.hypot(dx, dy) > 5) {
-        hasMovedRef.current = true;
-      }
-      setFullscreenPan({ x: panStartRef.current.x + dx, y: panStartRef.current.y + dy });
-    }
-  };
-
-  const handleCanvasClickFullscreen = (event: React.PointerEvent) => {
+  const handleCanvasClickFullscreen = (event: React.MouseEvent) => {
     const canvas = fullscreenCanvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -342,16 +300,6 @@ export default function App() {
     }
   };
 
-  const handlePointerUpFullscreen = (e: React.PointerEvent) => {
-    isDraggingRef.current = false;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch (err) {}
-
-    if (!hasMovedRef.current) {
-      handleCanvasClickFullscreen(e);
-    }
-  };
   const [gpsRefreshInterval, setGpsRefreshInterval] = useState(60); // Default 60 seconds
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsTimeoutCount, setGpsTimeoutCount] = useState(0);
@@ -366,6 +314,35 @@ export default function App() {
   const [ratingNote, setRatingNote] = useState('');
   const [showRatingThanks, setShowRatingThanks] = useState(false);
   const [ratingValue, setRatingValue] = useState(0);
+
+  // Dynamic changes festival by date, so look at the clock again every minute
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Pick up a choice made on another device
+  useEffect(() => {
+    if (!isFestivalPreference(userData?.festivalPreference)) return;
+    setFestivalPreference(userData.festivalPreference);
+    localStorage.setItem('festivalPreference', userData.festivalPreference);
+  }, [userData?.festivalPreference]);
+
+  const chooseFestival = (preference: FestivalPreference) => {
+    setFestivalPreference(preference);
+    localStorage.setItem('festivalPreference', preference);
+    if (currentUser) {
+      updateDoc(getUserDocRef(currentUser.uid), { festivalPreference: preference }).catch(console.error);
+    }
+  };
+
+  // Nothing selected or half-drawn on one map may carry over to the other
+  useEffect(() => {
+    setSelectedAreaForVote(null);
+    setSelectedAreaForCheckIn(null);
+    setIsPlacingTent(false);
+    currentPolygonPoints.current = [];
+  }, [festivalId]);
 
   // Reset retry on login
   useEffect(() => {
@@ -414,6 +391,7 @@ export default function App() {
   const [showWrappedModal, setShowWrappedModal] = useState(false);
   const [selectedWrappedStats, setSelectedWrappedStats] = useState<DailyStats | null>(null);
   const [isFestivalWrapped, setIsFestivalWrapped] = useState(false);
+  const [wrappedFestivalId, setWrappedFestivalId] = useState<FestivalId | null>(null);
   const [wrappedDays, setWrappedDays] = useState<string[]>([]);
   const [newWrappedAvailable, setNewWrappedAvailable] = useState<string | null>(null);
   const [festivalWrappedAvailable, setFestivalWrappedAvailable] = useState(false);
@@ -784,8 +762,11 @@ export default function App() {
 
       // Find Current Area (only log real festival zones — never log 'The Wilds' / 'Out of bounds')
       let foundArea: string | null = null;
-      if (userData.location) {
-        for (const area of areas) {
+      const myFestivalId = festivalIdOf(userData.location);
+      const todaysFestivalId = festivalForDate(getFestivalDate());
+      // A day's stats belong to that day's festival, so a position left over from the other one is not counted
+      if (userData.location && (!todaysFestivalId || todaysFestivalId === myFestivalId)) {
+        for (const area of areasForFestival(allAreas, myFestivalId)) {
           if (isPointInPolygon(userData.location, area.polygon)) {
             foundArea = area.name;
             break;
@@ -801,7 +782,7 @@ export default function App() {
 
       // Log Friends Proximity (strictly real friends, never self or 'alone')
       friendsData.forEach((friend: UserData) => {
-        if (friend.uid !== userData.uid && friend.squadId === userData.squadId && friend.location && userData.location) {
+        if (friend.uid !== userData.uid && friend.squadId === userData.squadId && friend.location && userData.location && festivalIdOf(friend.location) === myFestivalId) {
           const dx = friend.location.x - userData.location.x;
           const dy = friend.location.y - userData.location.y;
           const dist = Math.sqrt(dx * dx + dy * dy);
@@ -851,7 +832,7 @@ export default function App() {
     };
 
     return () => clearInterval(interval);
-  }, [userData, gpsHasLocation, friendsData, areas]);
+  }, [userData, gpsHasLocation, friendsData, allAreas]);
 
   // 2. Check Availability (look back 6 days so Wednesday still captures Thursday-Sunday)
   useEffect(() => {
@@ -1272,44 +1253,48 @@ export default function App() {
 
   // Status Expiry
 
-  const [mapCalibration, setMapCalibration] = useState<GPSBounds | null>(null);
+  const [savedCalibrations, setSavedCalibrations] = useState<Calibrations>({});
+  const calibrations = useMemo(() => Object.fromEntries(
+    Object.values(FESTIVALS).map((f) => [f.id, savedCalibrations[f.id] ?? f.defaultBounds]).filter(([, bounds]) => bounds)
+  ) as Calibrations, [savedCalibrations]);
+  const mapCalibration = calibrations[festivalId] ?? null;
 
   useEffect(() => {
     // Fetch Map Calibration
     if (!currentUser?.uid) return;
-    const unsub = onSnapshot(doc(db, "config", "map"), (doc) => {
-      if (doc.exists()) {
-        setMapCalibration(doc.data() as GPSBounds);
-      } else {
-        console.log("Waiting for map calibration (doc not found)");
+    const unsubs = Object.values(FESTIVALS).map((f) => onSnapshot(doc(db, "config", f.calibrationDoc), (snap) => {
+      if (snap.exists()) {
+        setSavedCalibrations((prev) => ({ ...prev, [f.id]: snap.data() as GPSBounds }));
+      } else if (!f.defaultBounds) {
+        console.log(`Waiting for ${f.name} map calibration (doc not found)`);
       }
-    });
-    return () => unsub();
+    }));
+    return () => unsubs.forEach((unsub) => unsub());
   }, [currentUser?.uid]);
 
   const updateGpsLocation = useCallback(async () => {
     const currentUserUid = currentUser?.uid;
-    const currentMapCalibration = mapCalibration;
-    const currentAreas = areas;
     const uData = userDataRef.current;
 
-    if (!currentUserUid || !uData || !currentMapCalibration || currentAreas.length === 0) return;
+    if (!currentUserUid || !uData || Object.keys(calibrations).length === 0) return;
 
     setIsUpdatingGps(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const { latitude, longitude } = pos.coords;
-        const { north, south, east, west } = currentMapCalibration;
-        if (east === west || north === south) {
+        // The festival comes from where they are standing, not from the map they have open
+        const gpsFestivalId = festivalForGps(latitude, longitude, calibrations, OUT_OF_BOUNDS_DISTANCE_METERS);
+        const gpsFestival = gpsFestivalId && FESTIVALS[gpsFestivalId];
+        const currentMapCalibration = gpsFestivalId && calibrations[gpsFestivalId];
+        const currentAreas = gpsFestivalId ? areasForFestival(allAreas, gpsFestivalId) : [];
+        if (!gpsFestival || !currentMapCalibration || currentAreas.length === 0 ||
+          currentMapCalibration.east === currentMapCalibration.west || currentMapCalibration.north === currentMapCalibration.south) {
           setIsUpdatingGps(false);
           return;
         }
 
         // Map (Lat, Lon) to (x, y) 0-1 range
-        const x = (longitude - west) / (east - west);
-        const y = (north - latitude) / (north - south);
-
-        const newPoint = { x, y };
+        const newPoint = gpsToMapPoint(gpsFestival, currentMapCalibration, latitude, longitude);
 
         // Check if we are in Ghost Mode
         if (uData.ghostMode && uData.ghostModeExpiry && uData.ghostModeExpiry > Date.now()) {
@@ -1329,11 +1314,15 @@ export default function App() {
 
         const now = Date.now();
         const FAR_OOB_STORAGE_KEY = 'herd_far_oob_since';
+        // An area or position saved at the other festival means nothing on this one's map
+        const cameFromOtherFestival = Boolean(uData.location) && festivalIdOf(uData.location) !== gpsFestivalId;
         const hasValidLastArea = Boolean(
+          !cameFromOtherFestival &&
           uData.lastKnownArea &&
           !['unknown', 'Out of bounds', 'The Wilds'].includes(uData.lastKnownArea)
         );
         const isPrevLocationOnScreen = Boolean(
+          !cameFromOtherFestival &&
           uData.location &&
           uData.location.x >= 0 && uData.location.x <= 1 &&
           uData.location.y >= 0 && uData.location.y <= 1
@@ -1363,7 +1352,7 @@ export default function App() {
               resolvedArea = uData.lastKnownArea!;
             } else {
               const nearest = findNearestArea(newPoint, currentAreas);
-              resolvedArea = nearest ? nearest.name : 'Glamping';
+              resolvedArea = nearest ? nearest.name : gpsFestival.edgeArea;
               shouldUpdateLastKnown = true;
             }
             resolvedLocation = isNewPointOnScreen
@@ -1382,11 +1371,11 @@ export default function App() {
               localStorage.setItem(FAR_OOB_STORAGE_KEY, String(farOobSince));
             }
 
-            if (now - farOobSince < OUT_OF_BOUNDS_DURATION_MS) {
+            if (now - farOobSince < OUT_OF_BOUNDS_DURATION_MS && !cameFromOtherFestival) {
               // Still inside the 5-minute grace window -> hold last known area & last on-screen pin
               resolvedArea = hasValidLastArea
                 ? uData.lastKnownArea!
-                : (findNearestArea(newPoint, currentAreas)?.name || 'Glamping');
+                : (findNearestArea(newPoint, currentAreas)?.name || gpsFestival.edgeArea);
               resolvedLocation = isPrevLocationOnScreen
                 ? uData.location!
                 : {
@@ -1408,7 +1397,7 @@ export default function App() {
 
         try {
           const updateData: Record<string, unknown> = {
-            location: resolvedLocation,
+            location: { x: resolvedLocation.x, y: resolvedLocation.y, festivalId: gpsFestivalId },
             lastUpdate: now,
             currentArea: resolvedArea,
             staleNotificationSent: false
@@ -1416,6 +1405,8 @@ export default function App() {
 
           if (shouldUpdateLastKnown && resolvedArea !== 'Out of bounds') {
             updateData.lastKnownArea = resolvedArea;
+          } else if (cameFromOtherFestival) {
+            updateData.lastKnownArea = 'unknown';
           }
 
           await updateDoc(getUserDocRef(currentUserUid), updateData);
@@ -1461,15 +1452,14 @@ export default function App() {
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
     );
-  }, [currentUser?.uid, mapCalibration, areas]);
+  }, [currentUser?.uid, calibrations, allAreas]);
 
   // GPS Tracking Logic
   useEffect(() => {
     if (!userData?.uid) return;
     if (userData?.useGps === false) { console.log("GPS: Disabled by user settings"); return; }
-    if (!mapCalibration) { console.log("GPS: Waiting for Map Calibration"); return; }
+    if (Object.keys(calibrations).length === 0) { console.log("GPS: Waiting for Map Calibration"); return; }
     if (!navigator.geolocation) { console.log("GPS: Not supported"); return; }
-    if (areas.length === 0) { console.log("GPS: Waiting for areas to load"); return; }
 
     console.log(`GPS: Starting live location tracking (every ${gpsRefreshInterval} seconds)`);
 
@@ -1480,7 +1470,7 @@ export default function App() {
     const intervalId = setInterval(updateGpsLocation, gpsRefreshInterval * 1000);
 
     return () => clearInterval(intervalId);
-  }, [userData?.useGps, mapCalibration, userData?.uid, userData?.ghostMode, areas, gpsRefreshInterval, updateGpsLocation]);
+  }, [userData?.useGps, calibrations, userData?.uid, userData?.ghostMode, allAreas, gpsRefreshInterval, updateGpsLocation]);
 
   // GPS Search Timeout Logic
   useEffect(() => {
@@ -1501,6 +1491,22 @@ export default function App() {
   // --- Main Component ---
   // --- Refs ---
   const mapImageRef = useRef<HTMLImageElement>(null);
+  const highQuality = Boolean(userData?.useHighQualityImages);
+  // Forcing icons off is for the loose Beat-Herder icon layers; a map without them would just lose its labels
+  const hideIcons = Boolean(userData?.mapNoIcons) || (forceNoIcons && festival.hasIconLayers);
+  // --- Close-ups of a large site ---
+  const closeUps = festival.closeUps;
+  const [chosenView, setChosenView] = useState<{ festivalId: FestivalId; view: MapView } | null>(null);
+  // Until someone moves the map, follow them round the site
+  const openingCloseUp = userData?.location && isOnThisMap(userData) ? closeUpFor(userData.location, closeUps) : festival.startCloseUp;
+  const mapView = chosenView?.festivalId === festivalId ? chosenView.view : closeUps[openingCloseUp] ?? WHOLE_MAP;
+  const showView = (view: MapView) => setChosenView({ festivalId, view });
+  const mapGestures = useMapGestures({ view: mapView, onChange: showView, minZoom: 1, maxZoom: 6 });
+  const squadSharingLocation = [userData, ...friendsData.filter((f) => f.squadId && f.squadId === userData?.squadId)].filter((u): u is UserData =>
+    Boolean(u?.location) && clock - (u!.lastUpdate || 0) < ((userData?.markerFadeHours || 2) + 1) * 60 * 60 * 1000 &&
+    !(u!.ghostMode && u!.ghostModeExpiry && u!.ghostModeExpiry > clock));
+  const peopleOnThisMap = squadSharingLocation.filter(isOnThisMap).map((u) => u.location!);
+  const mapSrc = mapImage(festival, hideIcons ? 'noIcons' : mapStyleFor(userData?.mapPreference, new Date(clock).getHours()), highQuality);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const currentPolygonPoints = useRef<Point[]>([]);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1835,31 +1841,33 @@ export default function App() {
     const adjDate = new Date(Date.now() - 6 * 60 * 60 * 1000);
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const currentFestivalDay = dayNames[adjDate.getDay()];
+    // While one festival is on, the other one's schedule has nothing coming up today
+    const todaysFestivalId = festivalForDate(getFestivalDate());
+    if (todaysFestivalId && todaysFestivalId !== festivalId) return [];
+    const mySchedule = scheduleForFestival(userData.schedule as Record<string, any> | undefined, festivalId);
 
     const myUpcoming: any[] = [];
-    if (userData.schedule) {
-      Object.values(userData.schedule as Record<string, any>).forEach(item => {
-        if (item.day === currentFestivalDay) {
-          const [ih, im] = item.time.split(':').map(Number);
-          const itemLinear = (ih < 6 ? ih + 24 : ih) * 60 + im;
-          if (itemLinear >= currentLinear && itemLinear <= currentLinear + 120) {
-            myUpcoming.push({ ...item, type: 'mine', user: userData });
-          }
+    Object.values(mySchedule).forEach(item => {
+      if (item.day === currentFestivalDay) {
+        const [ih, im] = item.time.split(':').map(Number);
+        const itemLinear = (ih < 6 ? ih + 24 : ih) * 60 + im;
+        if (itemLinear >= currentLinear && itemLinear <= currentLinear + 120) {
+          myUpcoming.push({ ...item, type: 'mine', user: userData });
         }
-      });
-    }
+      }
+    });
 
     const friendsUpcoming: any[] = [];
     friendsData.forEach((friend: any) => {
       if (friend.squadId === userData.squadId && friend.schedule) {
-        Object.values(friend.schedule as Record<string, any>).forEach(item => {
+        Object.values(scheduleForFestival(friend.schedule as Record<string, any>, festivalId)).forEach(item => {
           if (item.day === currentFestivalDay) {
             const [ih, im] = item.time.split(':').map(Number);
             const itemLinear = (ih < 6 ? ih + 24 : ih) * 60 + im;
             if (itemLinear >= currentLinear && itemLinear <= currentLinear + 120) {
               // Check if I have the same act at the same time
               const myScheduleKey = `${item.day}-${item.time}`;
-              const myItemAtSameTime = userData.schedule?.[myScheduleKey];
+              const myItemAtSameTime = mySchedule[myScheduleKey];
               if (!myItemAtSameTime || myItemAtSameTime.performer !== item.performer) {
                 friendsUpcoming.push({ ...item, type: 'friend', user: friend });
               }
@@ -1879,6 +1887,7 @@ export default function App() {
   };
 
   // --- Canvas Drawing & Map Logic ---
+  const MAX_CANVAS_WIDTH = 2800; // the size of the map picture; a zoomed-in map on a big screen would need far too much memory
   const drawPolygon = (canvas: HTMLCanvasElement | null, ctx: CanvasRenderingContext2D, points: Point[], fill: string, stroke: string, drawVertices = false) => {
     if (!canvas || points.length < 1) return;
     ctx.fillStyle = fill;
@@ -1928,8 +1937,8 @@ export default function App() {
     const mapImage = mapImageRef.current;
     if (!canvas || !mapImage) return;
     if (mapImage.clientWidth > 0) {
-      canvas.width = mapImage.clientWidth;
-      canvas.height = mapImage.clientHeight;
+      canvas.width = Math.min(MAX_CANVAS_WIDTH, mapImage.clientWidth);
+      canvas.height = canvas.width * mapImage.clientHeight / mapImage.clientWidth;
       redrawCanvas();
     }
   }, [redrawCanvas]);
@@ -1957,16 +1966,9 @@ export default function App() {
     const mapImage = fullscreenMapImageRef.current;
     if (!canvas || !mapImage) return;
 
-    if (mapImage.naturalHeight > 0) {
-      // Allow zooming out slightly (down to 85%) so perimeter zones like Glamping are never cut off
-      const minZoomVal = 85;
-      setFullscreenMinZoom(minZoomVal);
-      setFullscreenZoom(curr => Math.max(minZoomVal, curr));
-    }
-
     if (mapImage.clientWidth > 0) {
-      canvas.width = mapImage.clientWidth;
-      canvas.height = mapImage.clientHeight;
+      canvas.width = Math.min(MAX_CANVAS_WIDTH, mapImage.clientWidth);
+      canvas.height = canvas.width * mapImage.clientHeight / mapImage.clientWidth;
       redrawFullscreenCanvas();
     }
   }, [redrawFullscreenCanvas]);
@@ -1975,27 +1977,30 @@ export default function App() {
     if (isFullscreenMap) {
       const timer = setTimeout(() => {
         resizeFullscreenCanvas();
-      }, 100);
+      }, 400);
       return () => clearTimeout(timer);
     }
-  }, [isFullscreenMap, fullscreenZoom, resizeFullscreenCanvas]);
+  }, [isFullscreenMap, fullscreenView, resizeFullscreenCanvas]);
 
   useEffect(() => {
     redrawCanvas();
   }, [areas, redrawCanvas, showZones]);
 
   useEffect(() => {
+    const afterSlide = setTimeout(resizeCanvas, 400);
     window.addEventListener('resize', resizeCanvas);
-    return () => window.removeEventListener('resize', resizeCanvas);
-  }, [resizeCanvas]);
+    return () => { clearTimeout(afterSlide); window.removeEventListener('resize', resizeCanvas); };
+  }, [resizeCanvas, mapView]);
 
   // --- Event Handlers & App Logic ---
   const handleSaveArea = async () => {
+    if (areas === festival.builtInAreas && areas.length > 0) return showAlert(BUILT_IN_ZONES_MESSAGE);
     if (!areaName || currentPolygonPoints.current.length < 3) {
       return showAlert("Please provide a name and draw a valid shape (at least 3 points).");
     }
     try {
       await addDoc(collection(db, 'areas'), {
+        festivalId,
         name: areaName,
         polygon: currentPolygonPoints.current,
       });
@@ -2011,6 +2016,7 @@ export default function App() {
   };
 
   const handleDeleteArea = async (areaId: string) => {
+    if (areas === festival.builtInAreas) return showAlert(BUILT_IN_ZONES_MESSAGE);
     const areaName = areas.find(a => a.id === areaId)?.name || 'the selected area';
     showConfirm(`Are you sure you want to delete "${areaName}" ? `, async () => {
       try {
@@ -2024,6 +2030,7 @@ export default function App() {
   };
 
   const handleRenameArea = async () => {
+    if (areas === festival.builtInAreas) return showAlert(BUILT_IN_ZONES_MESSAGE);
     if (!newAreaName || !renamingArea) {
       return showAlert("Please provide a valid new name.");
     }
@@ -2101,11 +2108,13 @@ export default function App() {
     return areas.find(area => isPointInPolygon(point, area.polygon)) || null;
   };
 
+  const myTentPin = tentPinFor(userData?.tentPin, festivalId);
+
   const saveTentPinAt = async (pos: Point) => {
     if (!currentUser) return;
     try {
       await updateDoc(getUserDocRef(currentUser.uid), {
-        tentPin: { x: pos.x, y: pos.y, updatedAt: Date.now() },
+        tentPin: withTentPin(userData?.tentPin, festivalId, { x: pos.x, y: pos.y, updatedAt: Date.now() }),
       });
       setIsPlacingTent(false);
       showAlert("⛺ Private Tent Pin saved on your map!");
@@ -2118,7 +2127,7 @@ export default function App() {
   const handleClearTentPin = async () => {
     if (!currentUser) return;
     try {
-      await updateDoc(getUserDocRef(currentUser.uid), { tentPin: null });
+      await updateDoc(getUserDocRef(currentUser.uid), { tentPin: withTentPin(userData?.tentPin, festivalId, null) });
       showAlert("Tent Pin removed.");
     } catch (err) {
       console.error("Failed to remove tent pin:", err);
@@ -2159,6 +2168,9 @@ export default function App() {
     }
   };
 
+  /** Names the festival too when it is not the one that is on, so a squad reading a vote or alert cannot mix them up. */
+  const areaLabel = (area: Area) => area.festivalId === scheduledFestivalId ? area.name : `${area.name} (${FESTIVALS[area.festivalId].name})`;
+
   const handleManualCheckIn = async (area: Area) => {
     if (!currentUser || !area.polygon) return;
     let cx = 0, cy = 0;
@@ -2173,7 +2185,7 @@ export default function App() {
 
     try {
       await updateDoc(getUserDocRef(currentUser.uid), {
-        location: centroid,
+        location: { ...centroid, festivalId: area.festivalId },
         currentArea: area.name,
         lastKnownArea: area.name,
         lastUpdate: Date.now(),
@@ -2187,7 +2199,7 @@ export default function App() {
           type: 'friend_checkin',
           squadId: userData.squadId,
           title: `${firstName} checked in! 📍`,
-          body: `${firstName} is now at ${area.name}`,
+          body: `${firstName} is now at ${areaLabel(area)}`,
           data: { areaName: area.name, url: '/?tab=map' },
         });
       }
@@ -2260,7 +2272,7 @@ export default function App() {
       creatorId: userData.uid,
       creatorName: userData.displayName || 'Unknown',
       targetAreaId: area.id,
-      targetAreaName: area.name,
+      targetAreaName: areaLabel(area),
       createdAt: Date.now(),
       votes: { [userData.uid]: 'yes' }, // Creator votes yes automatically? Or wait. 'Vote we go to...' implies intent.
     };
@@ -2272,7 +2284,7 @@ export default function App() {
         senderId: userData.uid,
         senderName: 'Squad Vote',
         senderPhotoURL: '',
-        content: `${userData.displayName} started a vote to go to ${area.name}! 🗳️`,
+        content: `${userData.displayName} started a vote to go to ${areaLabel(area)}! 🗳️`,
         type: 'status_update',
         createdAt: Date.now(),
         creatorId: userData.uid
@@ -2283,7 +2295,7 @@ export default function App() {
         type: 'squad_vote',
         squadId: userData.squadId,
         title: 'Squad Vote Started! 🗳️',
-        body: `${(userData.displayName || 'Someone').split(' ')[0]} wants to go to ${area.name}. Vote now!`,
+        body: `${(userData.displayName || 'Someone').split(' ')[0]} wants to go to ${areaLabel(area)}. Vote now!`,
         data: { squadId: userData.squadId, url: '/?tab=chat' },
       });
 
@@ -2664,6 +2676,7 @@ export default function App() {
 
     // Start 1s timer
     longPressTimerRef.current = setTimeout(() => {
+      if (mapGestures.movedRef.current) return;
       isLongPressRef.current = true;
       // Trigger vote mode
       const rect = canvasRef.current!.getBoundingClientRect();
@@ -2686,6 +2699,8 @@ export default function App() {
       clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
+
+    if (mapGestures.movedRef.current) return; // the end of a drag or pinch, not a tap
 
     if (isDevMode) {
       // In dev mode, handle clicks for drawing
@@ -2929,8 +2944,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser?.uid) return;
     const unsubscribeAreas = onSnapshot(collection(db, "areas"), (snapshot) => {
-      const areasData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Area[];
-      setAreas(areasData);
+      setAllAreas(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as typeof allAreas);
     }, (err) => {
       console.error("Areas fetch error:", err);
     });
@@ -4178,7 +4192,8 @@ export default function App() {
           )}
 
           {/* Map */}
-          <div className="map-container">
+          {/* Zoomed in, a finger moves the map. Showing all of it, up and down still scroll the page. */}
+          <div ref={mapGestures.frameRef} className="map-container" style={{ aspectRatio: '1400 / 1055', touchAction: mapView.size < 1 ? 'none' : 'pan-y' }}>
             {/* Compact Top-Left Burger Menu (Water, Med Tent, Tent Pin, Vote We Go) */}
             <div
               onClick={(e) => e.stopPropagation()}
@@ -4319,7 +4334,7 @@ export default function App() {
                       padding: '8px 12px',
                       borderRadius: '10px',
                       border: 'none',
-                      background: userData?.tentPin ? 'rgba(255, 183, 77, 0.14)' : 'transparent',
+                      background: myTentPin ? 'rgba(255, 183, 77, 0.14)' : 'transparent',
                       color: '#fff',
                       fontSize: '0.88rem',
                       fontWeight: 600,
@@ -4332,7 +4347,7 @@ export default function App() {
                     <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span aria-hidden="true">⛺</span> My Tent Pin
                     </span>
-                    {userData?.tentPin && (
+                    {myTentPin && (
                       <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#ffb74d' }}>SET</span>
                     )}
                   </button>
@@ -4372,11 +4387,10 @@ export default function App() {
 
             {/* Private Tent Pin + Tap-Capture Placement Overlay */}
             <MapPinsLayer
-              tentPin={userData?.tentPin || null}
+              view={mapView}
               isPlacingTent={isPlacingTent}
               onPlaceTentAt={saveTentPinAt}
               onCancelPlacement={() => setIsPlacingTent(false)}
-              onClickTentPin={() => setMapActionModalMode('tent')}
             />
 
             {/* Full Screen Toggle Button */}
@@ -4385,8 +4399,7 @@ export default function App() {
               aria-label="Open fullscreen map"
               onClick={() => {
                 setIsFullscreenMap(true);
-                setFullscreenZoom(100);
-                setFullscreenPan({ x: 0, y: 0 });
+                setFullscreenView(mapView);
               }}
               style={{
                 position: 'absolute',
@@ -4411,32 +4424,22 @@ export default function App() {
               <FaExpand size={16} />
             </button>
 
+            {!isPlacingTent && (
+              <MapViewControls closeUps={closeUps} view={mapView} startCloseUp={festival.startCloseUp} onChange={showView} people={peopleOnThisMap} />
+            )}
+
+            {/* The map and everything pinned to it. For a close-up this is larger than its frame and slides behind it. */}
+            <div ref={mapGestures.layerRef} style={mapGestures.layerStyle}>
+            {myTentPin && <TentPinMarker tentPin={myTentPin} onClick={() => setMapActionModalMode('tent')} />}
             <img
               ref={mapImageRef}
-              src={(() => {
-                const isForced = forceNoIcons;
-                const isNoIconsToggled = !!userData?.mapNoIcons;
-                if (isForced || isNoIconsToggled) {
-                  return "/map-compressed/Beatherder Map No Icons.png";
-                }
-
-                const pref = userData?.mapPreference;
-                const useHQ = !!userData?.useHighQualityImages;
-                const prefix = useHQ ? "" : "/map-compressed";
-                if (!pref || pref === 'dynamic' || pref === 'cartoon') {
-                  const hour = new Date().getHours();
-                  return (hour >= 20 || hour < 6) ? `${prefix}/Beatherder Map Dark.png` : `${prefix}/Beatherder Map 2.png`;
-                }
-                if (pref === 'cartoon_dark') return `${prefix}/Beatherder Map Dark.png`;
-                if (pref === 'satellite') return `${prefix}/Beatherder Map.png`;
-                return `${prefix}/Beatherder Map 2.png`;
-              })()}
+              src={mapSrc}
               alt="Map"
               className="map-image"
               onLoad={resizeCanvas}
             />
             {/* Render Active Overlay Icons */}
-            {(forceNoIcons || userData?.mapNoIcons) && Object.entries(activeOverlays).map(([filename, isEnabled]) => {
+            {festival.hasIconLayers && (forceNoIcons || userData?.mapNoIcons) && Object.entries(activeOverlays).map(([filename, isEnabled]) => {
               if (!isEnabled) return null;
               return (
                 <img
@@ -4456,9 +4459,9 @@ export default function App() {
                 />
               );
             })}
-            {waterMapExpiry && waterMapExpiry > Date.now() && (
+            {festival.waterOverlay && waterMapExpiry && waterMapExpiry > Date.now() && (
               <img
-                src={userData?.useHighQualityImages ? "/BH water map overlap.png" : "/map-compressed/BH water map overlap.png"}
+                src={overlayImage(festival.waterOverlay, highQuality)}
                 alt="Water Taps Overlap"
                 style={{
                   position: 'absolute',
@@ -4472,9 +4475,9 @@ export default function App() {
                 }}
               />
             )}
-            {medTentMapExpiry && medTentMapExpiry > Date.now() && (
+            {festival.medOverlay && medTentMapExpiry && medTentMapExpiry > Date.now() && (
               <img
-                src={userData?.useHighQualityImages ? "/BH med tent map overlay.png" : "/map-compressed/BH med tent map overlay.png"}
+                src={overlayImage(festival.medOverlay, highQuality)}
                 alt="Med Tent Overlap"
                 style={{
                   position: 'absolute',
@@ -4496,7 +4499,7 @@ export default function App() {
               onPointerMove={handlePointerMove}
               onPointerLeave={handlePointerLeave}
               // onClick={handleCanvasClick} // Removed in favor of Pointer events
-              style={{ cursor: isDevMode ? 'crosshair' : (userData?.useGps === false ? 'pointer' : 'default'), zIndex: 1 }}
+              style={{ touchAction: closeUps.length > 0 ? 'pan-y' : undefined, cursor: isDevMode ? 'crosshair' : (userData?.useGps === false ? 'pointer' : 'default'), zIndex: 1 }}
             />
 
             {/* CLUSTERED MARKERS (Me + Friends) */}
@@ -4521,14 +4524,14 @@ export default function App() {
                 return 1.0 - (elapsed - fadeStartMs) / (STALE_THRESHOLD_MS - fadeStartMs);
               };
 
-              if (userData && userData.location && !isLocationStale(userData) && !(userData.ghostMode && userData.ghostModeExpiry && userData.ghostModeExpiry > Date.now())) {
+              if (userData && userData.location && isOnThisMap(userData) && !isLocationStale(userData) && !(userData.ghostMode && userData.ghostModeExpiry && userData.ghostModeExpiry > Date.now())) {
                 visibleMembers.push(userData);
               }
 
               // Friends (in squad, not ghost, not stale)
               if (!devMapFilterDuration) {
                 const visibleFriends = friendsData.filter((f: any) => 
-                  !!f.location && 
+                  !!f.location && isOnThisMap(f) &&
                   f.squadId === userData?.squadId && 
                   !isLocationStale(f) && 
                   !(f.ghostMode && f.ghostModeExpiry && f.ghostModeExpiry > Date.now())
@@ -4537,7 +4540,7 @@ export default function App() {
               }
 
               // 2. Cluster them
-              const clusters = clusterUsers(visibleMembers, 0.05); // 5% threshold
+              const clusters = clusterUsers(visibleMembers, 0.05 * mapView.size); // 5% of what is on screen
 
               // 3. Render Clusters
               return clusters.map((cluster) => {
@@ -4689,7 +4692,7 @@ export default function App() {
 
             {/* Dev Mode: All Users Markers */}
             {devMapFilterDuration && allUsersOnMap.map(u => {
-              if (!u.location) return null;
+              if (!u.location || !isOnThisMap(u)) return null;
               const isFriend = friendsData.some((f: any) => f.uid === u.uid);
               const isMe = u.uid === userData?.uid;
               let borderColor = '#999'; // Default
@@ -4712,12 +4715,29 @@ export default function App() {
                 </div>
               );
             })}
+            </div>
 
           </div>
 
+          {/* Squad members whose position is on the other festival's map are listed here, never drawn on this one */}
+          {(() => {
+            const elsewhere = squadSharingLocation.filter((u) => !isOnThisMap(u));
+            if (elsewhere.length === 0) return null;
+            const otherId = festivalIdOf(elsewhere[0].location);
+            const names = elsewhere.map((u) => u.uid === userData?.uid ? 'You' : (u.displayName || 'Friend').split(' ')[0]);
+            return (
+              <button type="button" className="card" onClick={() => chooseFestival(otherId)}
+                style={{ width: '100%', boxSizing: 'border-box', margin: '10px 0 14px', padding: '12px 16px', justifyContent: 'space-between', gap: '12px', cursor: 'pointer', color: 'white', textAlign: 'left' }}>
+                <span style={{ fontSize: '0.88rem' }}>{new Intl.ListFormat('en-GB').format(names)} {names.length === 1 && names[0] !== 'You' ? 'is' : 'are'} on the {FESTIVALS[otherId].name} map</span>
+                <span style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>View map</span>
+              </button>
+            );
+          })()}
+
           {/* Fullscreen Map Modal */}
           {isFullscreenMap && (
-            <div style={{
+            <div ref={fullscreenGestures.frameRef} style={{
+              touchAction: 'none',
               position: 'fixed',
               inset: 0,
               background: '#0a0a14',
@@ -4745,7 +4765,7 @@ export default function App() {
                 boxShadow: '0 4px 20px rgba(0,0,0,0.4)'
               }}>
                 <button
-                  onClick={() => setFullscreenZoom(prev => Math.min(600, prev + 25))}
+                  onClick={() => fullscreenGestures.zoomBy(1.3)}
                   title="Zoom In"
                   style={{
                     width: '44px',
@@ -4772,10 +4792,10 @@ export default function App() {
                   fontWeight: 'bold',
                   fontFamily: 'monospace'
                 }}>
-                  {fullscreenZoom}%
+                  {Math.round(100 / fullscreenView.size)}%
                 </div>
                 <button
-                  onClick={() => setFullscreenZoom(prev => Math.max(fullscreenMinZoom, prev - 25))}
+                  onClick={() => fullscreenGestures.zoomBy(1 / 1.3)}
                   title="Zoom Out"
                   style={{
                     width: '44px',
@@ -4817,43 +4837,14 @@ export default function App() {
                 </button>
               </div>
 
+              <MapViewControls closeUps={closeUps} view={fullscreenView} startCloseUp={festival.startCloseUp} people={peopleOnThisMap} onChange={setFullscreenView} />
+
               {/* Map Container Viewport */}
-              <div 
-                className="map-container"
-                onTouchStart={handleTouchStart}
-                onTouchMove={handleTouchMove}
-                onTouchEnd={handleTouchEnd}
-                onPointerDown={handlePointerDownFullscreen}
-                onPointerMove={handlePointerMoveFullscreen}
-                onPointerUp={handlePointerUpFullscreen}
-                style={{
-                  width: '100%',
-                  position: 'relative',
-                  transform: `translate(${fullscreenPan.x}px, ${fullscreenPan.y}px) scale(${fullscreenZoom / 100})`,
-                  transformOrigin: 'center center',
-                  transition: isDraggingRef.current || isPinchingRef.current ? 'none' : 'transform 0.15s ease-out'
-                }}
-              >
+              <div style={{ position: 'relative', width: '100%', flexShrink: 0, aspectRatio: '1400 / 1055' }}>
+              <div ref={fullscreenGestures.layerRef} onClick={handleCanvasClickFullscreen} style={{ ...fullscreenGestures.layerStyle, lineHeight: 0, userSelect: 'none' }}>
                 <img
                   ref={fullscreenMapImageRef}
-                  src={(() => {
-                    const isForced = forceNoIcons;
-                    const isNoIconsToggled = !!userData?.mapNoIcons;
-                    if (isForced || isNoIconsToggled) {
-                      return "/map-compressed/Beatherder Map No Icons.png";
-                    }
-
-                    const pref = userData?.mapPreference;
-                    const useHQ = !!userData?.useHighQualityImages;
-                    const prefix = useHQ ? "" : "/map-compressed";
-                    if (!pref || pref === 'dynamic' || pref === 'cartoon') {
-                      const hour = new Date().getHours();
-                      return (hour >= 20 || hour < 6) ? `${prefix}/Beatherder Map Dark.png` : `${prefix}/Beatherder Map 2.png`;
-                    }
-                    if (pref === 'cartoon_dark') return `${prefix}/Beatherder Map Dark.png`;
-                    if (pref === 'satellite') return `${prefix}/Beatherder Map.png`;
-                    return `${prefix}/Beatherder Map 2.png`;
-                  })()}
+                  src={mapSrc}
                   alt="Map"
                   className="map-image"
                   onLoad={resizeFullscreenCanvas}
@@ -4861,7 +4852,7 @@ export default function App() {
                 />
 
                 {/* Render Active Overlay Icons */}
-                {(forceNoIcons || userData?.mapNoIcons) && Object.entries(activeOverlays).map(([filename, isEnabled]) => {
+                {festival.hasIconLayers && (forceNoIcons || userData?.mapNoIcons) && Object.entries(activeOverlays).map(([filename, isEnabled]) => {
                   if (!isEnabled) return null;
                   return (
                     <img
@@ -4882,9 +4873,9 @@ export default function App() {
                   );
                 })}
 
-                {waterMapExpiry && waterMapExpiry > Date.now() && (
+                {festival.waterOverlay && waterMapExpiry && waterMapExpiry > Date.now() && (
                   <img
-                    src={userData?.useHighQualityImages ? "/BH water map overlap.png" : "/map-compressed/BH water map overlap.png"}
+                    src={overlayImage(festival.waterOverlay, highQuality)}
                     alt="Water Taps Overlap"
                     style={{
                       position: 'absolute',
@@ -4899,9 +4890,9 @@ export default function App() {
                   />
                 )}
 
-                {medTentMapExpiry && medTentMapExpiry > Date.now() && (
+                {festival.medOverlay && medTentMapExpiry && medTentMapExpiry > Date.now() && (
                   <img
-                    src={userData?.useHighQualityImages ? "/BH med tent map overlay.png" : "/map-compressed/BH med tent map overlay.png"}
+                    src={overlayImage(festival.medOverlay, highQuality)}
                     alt="Med Tent Overlap"
                     style={{
                       position: 'absolute',
@@ -4941,13 +4932,13 @@ export default function App() {
                     return 1.0 - (elapsed - fadeStartMs) / (STALE_THRESHOLD_MS - fadeStartMs);
                   };
 
-                  if (userData && userData.location && !isLocationStale(userData) && !(userData.ghostMode && userData.ghostModeExpiry && userData.ghostModeExpiry > Date.now())) {
+                  if (userData && userData.location && isOnThisMap(userData) && !isLocationStale(userData) && !(userData.ghostMode && userData.ghostModeExpiry && userData.ghostModeExpiry > Date.now())) {
                     visibleMembers.push(userData);
                   }
 
                   if (!devMapFilterDuration) {
                     const visibleFriends = friendsData.filter((f: any) => 
-                      !!f.location && 
+                      !!f.location && isOnThisMap(f) &&
                       f.squadId === userData?.squadId && 
                       !isLocationStale(f) && 
                       !(f.ghostMode && f.ghostModeExpiry && f.ghostModeExpiry > Date.now())
@@ -4955,7 +4946,7 @@ export default function App() {
                     visibleMembers.push(...visibleFriends);
                   }
 
-                  const clusters = clusterUsers(visibleMembers, 0.05);
+                  const clusters = clusterUsers(visibleMembers, 0.05 * fullscreenView.size);
 
                   return clusters.map((cluster) => {
                     const key = cluster.users.map(u => u.uid).join('-');
@@ -4969,7 +4960,6 @@ export default function App() {
                         <div key={u.uid}
                           className={`user-marker size-${userData?.markerSize || 'normal'}`}
                           onClick={(e) => {
-                            if (hasMovedRef.current) return;
                             e.stopPropagation();
                             if (userData?.useGps === false && u.location) {
                               const area = findAreaAtPoint(u.location);
@@ -4988,7 +4978,7 @@ export default function App() {
                             filter: isHighlighted
                               ? 'drop-shadow(0 0 8px #FFD700) drop-shadow(0 0 12px #FFD700)'
                               : undefined,
-                            transform: `translate(-50%, -50%) scale(${ (0.7 + 0.3 / (fullscreenZoom / 100)) * (isHighlighted ? 1.2 : 1.0) })`,
+                            ...(isHighlighted ? { transform: 'translate(-50%, -50%) scale(1.2)' } : {}),
                             transition: 'opacity 0.3s ease'
                           } as any}>
                           <div
@@ -5041,7 +5031,6 @@ export default function App() {
                       return (
                         <div key={key} className={`user-marker size-${userData?.markerSize || 'normal'}`}
                           onClick={(e) => {
-                            if (hasMovedRef.current) return;
                             e.stopPropagation();
                             handleClusterClick(cluster.users, cluster.centroid);
                           }}
@@ -5049,8 +5038,7 @@ export default function App() {
                             left: `${Math.max(0, Math.min(100, cluster.centroid.x * 100))}%`,
                             top: `${Math.max(0, Math.min(100, cluster.centroid.y * 100))}%`,
                             zIndex: 30,
-                            cursor: 'pointer',
-                            transform: `translate(-50%, -50%) scale(${0.7 + 0.3 / (fullscreenZoom / 100)})`
+                            cursor: 'pointer'
                           }}>
                           <div className="marker-avatar" style={{
                             position: 'relative',
@@ -5073,7 +5061,6 @@ export default function App() {
                     return (
                       <div key={key} className={`user-marker size-${userData?.markerSize || 'normal'}`}
                         onClick={(e) => {
-                          if (hasMovedRef.current) return;
                           e.stopPropagation();
                           handleClusterClick(cluster.users, cluster.centroid);
                         }}
@@ -5081,8 +5068,7 @@ export default function App() {
                           left: `${Math.max(0, Math.min(100, cluster.centroid.x * 100))}%`,
                           top: `${Math.max(0, Math.min(100, cluster.centroid.y * 100))}%`,
                           zIndex: 40,
-                          cursor: 'pointer',
-                          transform: `translate(-50%, -50%) scale(${0.7 + 0.3 / (fullscreenZoom / 100)})`
+                          cursor: 'pointer'
                         }}>
                         <div className="marker-avatar" style={{
                           position: 'relative',
@@ -5108,7 +5094,7 @@ export default function App() {
 
                 {/* Dev Mode: All Users Markers */}
                 {devMapFilterDuration && allUsersOnMap.map(u => {
-                  if (!u.location) return null;
+                  if (!u.location || !isOnThisMap(u)) return null;
                   const isFriend = friendsData.some((f: any) => f.uid === u.uid);
                   const isMe = u.uid === userData?.uid;
                   let borderColor = '#999';
@@ -5119,8 +5105,7 @@ export default function App() {
                     <div key={u.uid} className={`user-marker size-${userData?.markerSize || 'normal'}`} style={{
                       left: `${Math.max(0, Math.min(100, u.location.x * 100))}%`,
                       top: `${Math.max(0, Math.min(100, u.location.y * 100))}%`,
-                      zIndex: isMe ? 20 : 10,
-                      transform: `translate(-50%, -50%) scale(${0.7 + 0.3 / (fullscreenZoom / 100)})`
+                      zIndex: isMe ? 20 : 10
                     }}>
                       <img
                         src={getAvatarUrl(u.photoURL, u.displayName)}
@@ -5132,6 +5117,7 @@ export default function App() {
                     </div>
                   );
                 })}
+              </div>
               </div>
 
               {/* Floating Check-In / Vote Controls in Fullscreen Map */}
@@ -5505,12 +5491,12 @@ export default function App() {
                         <span style={{ color: 'var(--text-muted)' }}>Ghost Mode 👻</span> :
                         ((member.currentArea === 'The Wilds' || member.currentArea === 'Out of bounds') ?
                           <>
-                            Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}</span> <span style={{ color: '#888' }}>
+                            Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#888' }}>
                               ({formatRelativeTime(member.lastUpdate)})
                             </span>
                           </> :
                           <>
-                            Location: <span className="location-tag">{member.currentArea || 'Unknown'}</span> <span style={{ color: '#666' }}>
+                            Location: <span className="location-tag">{member.currentArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#666' }}>
                               ({formatRelativeTime(member.lastUpdate)})
                             </span>
                           </>
@@ -5871,13 +5857,13 @@ export default function App() {
                         ) : (
                           (member.currentArea === 'The Wilds' || member.currentArea === 'Out of bounds') ? (
                             <>
-                              Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}</span> <span style={{ color: '#888' }}>
+                              Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#888' }}>
                                 ({formatRelativeTime(member.lastUpdate)})
                               </span>
                             </>
                           ) : (
                             <>
-                              Location: <span className="location-tag">{member.currentArea || 'Unknown'}</span> <span style={{ color: '#666' }}>
+                              Location: <span className="location-tag">{member.currentArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#666' }}>
                                 ({formatRelativeTime(member.lastUpdate)})
                               </span>
                             </>
@@ -6530,8 +6516,10 @@ export default function App() {
                 </div>
               )}
 
+              <FestivalPicker preference={festivalPreference} scheduledFestivalId={scheduledFestivalId} onChoose={chooseFestival} />
+
               {/* Map Preference */}
-              {!forceNoIcons && (
+              {!(forceNoIcons && festival.hasIconLayers) && (
                 <div style={{ width: '100%', marginBottom: '20px', boxSizing: 'border-box' }}>
                   <h3 style={{ fontSize: '1.1rem', marginBottom: '15px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <FaMap color="#03dac6" /> Map Style
@@ -6552,23 +6540,20 @@ export default function App() {
                     {(() => {
                       const isNoIconsToggled = !!userData?.mapNoIcons;
                       if (isNoIconsToggled) {
-                        return <div style={{ flex: 1, backgroundImage: `url("/map-compressed/Beatherder Map No Icons.png")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />;
+                        return <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'noIcons', false)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />;
                       }
 
                       const pref = userData?.mapPreference;
-                      const useHQ = !!userData?.useHighQualityImages;
-                      const prefix = useHQ ? "" : "/map-compressed";
                       if (!pref || pref === 'dynamic' || pref === 'cartoon') {
                         return (
                           <>
-                            <div style={{ flex: 1, backgroundImage: `url("${prefix}/Beatherder Map 2.png")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
-                            <div style={{ flex: 1, backgroundImage: `url("${prefix}/Beatherder Map Dark.png")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
+                            <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'light', highQuality)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
+                            <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'dark', highQuality)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
                             <div style={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: '2px', background: 'rgba(255,255,255,0.2)', transform: 'translateX(-50%)' }} />
                           </>
                         );
                       }
-                      const imgSrc = pref === 'cartoon_dark' ? "/Beatherder Map Dark.png" : pref === 'satellite' ? "/Beatherder Map.png" : "/Beatherder Map 2.png";
-                      return <div style={{ flex: 1, backgroundImage: `url("${prefix}${imgSrc}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />;
+                      return <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, mapStyleFor(pref, 12), highQuality)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />;
                     })()}
                   </div>
 
@@ -6640,7 +6625,7 @@ export default function App() {
                         opacity: userData?.mapNoIcons ? 0.4 : 1
                       }}
                     >
-                      Satellite
+                      Aerial
                     </button>
                   </div>
                   {/* Dynamic Map Toggle */}
@@ -6747,7 +6732,7 @@ export default function App() {
                         <div style={{ flex: 1 }}>
                           <h4 style={{ margin: 0, color: userData?.mapNoIcons ? '#03dac6' : 'white' }}>Hide Map Icons</h4>
                           <p style={{ margin: 0, fontSize: '0.8rem', color: '#888' }}>
-                            Uses Beatherder Map without overlay icons
+                            Uses the {festival.name} map without icons and names
                           </p>
                         </div>
                         <div style={{
@@ -6897,7 +6882,7 @@ export default function App() {
                     <img src="/WATER.png" alt="Water Taps" style={{ width: '58px', height: '58px', objectFit: 'contain', borderRadius: '10px' }} />
                     <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#4facfe' }}>Water Taps</div>
                     <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
-                      Free refill points around the site.
+                      {festivalId === 'beat-herder' ? 'Free refill points around the site.' : 'Refill points from the 2026 site map. They may move.'}
                     </p>
                     <button
                       type="button"
@@ -6932,9 +6917,9 @@ export default function App() {
                     <img src="/med-tent-icon.png" alt="Medical Tent" style={{ width: '58px', height: '58px', objectFit: 'contain', borderRadius: '10px' }} />
                     <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#ff6b6b' }}>Med Tent</div>
                     <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
-                      Feeling unwell? Find help instantly.
+                      {festival.medOverlay ? 'Feeling unwell? Find help instantly.' : 'Not on our map yet. Ask any steward, or call 999 in an emergency.'}
                     </p>
-                    <button
+                    {festival.medOverlay && <button
                       type="button"
                       onClick={() => {
                         if (medTentMapExpiry && medTentMapExpiry > Date.now()) {
@@ -6959,7 +6944,7 @@ export default function App() {
                       }}
                     >
                       {(medTentMapExpiry && medTentMapExpiry > Date.now()) ? 'Hide Med Tent' : 'View on Map'}
-                    </button>
+                    </button>}
                   </div>
                 </div>
               </div>
@@ -7320,7 +7305,8 @@ export default function App() {
         <>
           {renderHeader()}
           <WhatsOnTab
-            key={whatsOnInitialTab}
+            key={`${whatsOnInitialTab}-${festivalId}`}
+            festivalId={festivalId}
             userData={userData}
             showAlert={showAlert}
             showConfirm={showConfirm}
@@ -7341,6 +7327,7 @@ export default function App() {
         <>
           {renderHeader()}
           <ScheduleTab
+            festivalId={festivalId}
             userData={userData!}
             squadMembers={squadMembersData}
             selectedUser={scheduleTabUser}
@@ -7419,6 +7406,9 @@ export default function App() {
       date.setHours(date.getHours() - 6);
       festivalDates.push(date.toISOString().split('T')[0]);
     }
+
+    // Dates decide the festival, so a weekend can only ever show one of them
+    setWrappedFestivalId(festivalForDate(festivalDates[2]));
 
     const aggregated: any = {
       totalTimeActiveMs: 0,
@@ -7731,7 +7721,7 @@ export default function App() {
                       <>👻 Ghost Mode Active</>
                     ) : (
                       <>
-                        📍 {selectedMember.currentArea === 'Out of bounds' ? 'Outside festival grounds' : (selectedMember.currentArea || "Unknown Location")}
+                        📍 {selectedMember.currentArea === 'Out of bounds' ? 'Outside festival grounds' : (selectedMember.currentArea || "Unknown Location")}{otherFestivalLabel(selectedMember)}
                         <span style={{ fontSize: '0.8rem', opacity: 0.8 }}>
                           ({formatRelativeTime(selectedMember.lastUpdate)})
                         </span>
@@ -7953,8 +7943,9 @@ export default function App() {
                 const isSameSquadOrSelf = selectedMember.uid === userData?.uid || (selectedMemberContext !== 'friend' && selectedMember.squadId === userData?.squadId);
                 if (isMemberGhosted || !isSameSquadOrSelf) return null;
 
-                const memberArea = (selectedMember.location ? findAreaAtPoint(selectedMember.location) : null)
-                  || (selectedMember.currentArea ? areas.find(a => a.name === selectedMember.currentArea) : null);
+                const memberAreas = areasForFestival(allAreas, festivalIdOf(selectedMember.location));
+                const memberArea = (selectedMember.location ? memberAreas.find(a => isPointInPolygon(selectedMember.location!, a.polygon)) : null)
+                  || (selectedMember.currentArea ? memberAreas.find(a => a.name === selectedMember.currentArea) : null);
 
                 if (!memberArea) return null;
 
@@ -7966,7 +7957,7 @@ export default function App() {
                         Area Actions
                       </span>
                       <h4 style={{ margin: '0 0 12px 0', fontSize: '1.05rem', fontWeight: 'bold', color: 'white', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        📍 {memberArea.name}
+                        📍 {memberArea.name}{otherFestivalLabel(selectedMember)}
                       </h4>
                     </div>
 
@@ -8225,7 +8216,7 @@ export default function App() {
             const demoFriendUid = friendsData[0]?.uid || 'demo_friend';
             processAndShowStats(new Date().toISOString().split('T')[0], {
               totalTimeActiveMs: 5 * 3600000 + 25 * 60000,
-              areasVisited: { 'Main Stage': 7800000, 'Toil Trees': 5400000, 'The Ring': 3600000, 'Out of bounds': 28800000 },
+              areasVisited: { [festival.stages[0].name]: 7800000, [festival.stages[1].name]: 5400000, [festival.stages[2].name]: 3600000, 'Out of bounds': 28800000 },
               friendsProximity: { [demoFriendUid]: 6600000, alone: 25000000 },
             }, []);
           }}
@@ -8233,15 +8224,13 @@ export default function App() {
             setActiveModal(null);
             setIsFestivalWrapped(true);
             const demoFriendUid = friendsData[0]?.uid || 'demo_friend';
+            setWrappedFestivalId(festivalId);
+            const [first, second, third, fourth, fifth] = festival.stages.map((s) => s.name);
             processAndShowStats('Festival Wrapped', {
               totalTimeActiveMs: 26 * 3600000,
-              areasVisited: { 'Main Stage': 28800000, 'Toil Trees': 21600000, 'The Ring': 14400000, 'Fortress': 9000000, 'Glamping': 7200000, 'Out of bounds': 99000000 },
+              areasVisited: { [first]: 28800000, [second]: 21600000, [third]: 14400000, [fourth]: 9000000, [fifth]: 7200000, 'Out of bounds': 99000000 },
               friendsProximity: { [demoFriendUid]: 19800000, alone: 60000000 },
-            }, [
-              { dayName: 'Thursday', date: '2026-07-16', areasVisited: { 'Toil Trees': 7200000, 'Out of bounds': 28800000 }, friendsProximity: { [demoFriendUid]: 5400000 }, totalTimeActiveMs: 14400000 },
-              { dayName: 'Friday', date: '2026-07-17', areasVisited: { 'Main Stage': 10800000, 'The Ring': 5400000 }, friendsProximity: { [demoFriendUid]: 7200000 }, totalTimeActiveMs: 21600000 },
-              { dayName: 'Saturday', date: '2026-07-18', areasVisited: { 'Main Stage': 14400000, 'Fortress': 7200000 }, friendsProximity: { [demoFriendUid]: 7200000 }, totalTimeActiveMs: 25200000 },
-            ]);
+            }, demoWrappedDays(festival, demoFriendUid));
           }}
         />
       )}
@@ -8249,7 +8238,7 @@ export default function App() {
       {activeModal === 'calibrateGps' && (
         <div className="modal-overlay" onClick={() => setActiveModal(null)}>
           <div className="modal-content" onClick={e => e.stopPropagation()}>
-            <h3 className="modal-header">Calibrate Map GPS</h3>
+            <h3 className="modal-header">Calibrate {festival.name} Map GPS</h3>
             <p className="text-muted" style={{ fontSize: '0.8rem', marginBottom: '1rem' }}>
               Enter coordinates manually or use GPS helper buttons.
             </p>
@@ -8312,8 +8301,8 @@ export default function App() {
 
             <button onClick={async () => {
               try {
-                await setDoc(doc(db, 'config', 'map'), tempCalibration);
-                setMapCalibration(tempCalibration); // Optimistic update
+                await setDoc(doc(db, 'config', festival.calibrationDoc), tempCalibration);
+                setSavedCalibrations(prev => ({ ...prev, [festivalId]: tempCalibration })); // Optimistic update
                 showAlert("Calibration Saved!");
                 setActiveModal(null);
               } catch (e) { console.error(e); showAlert("Failed to save."); }
@@ -8326,8 +8315,8 @@ export default function App() {
 
       {pickingLocationFor && (
         <LocationPicker
-          initialLat={pickingLocationFor === 'NW' ? (tempCalibration.north || 53.9) : (tempCalibration.south || 53.9)}
-          initialLon={pickingLocationFor === 'NW' ? (tempCalibration.west || -2.3) : (tempCalibration.east || -2.3)}
+          initialLat={pickingLocationFor === 'NW' ? (tempCalibration.north || mapCalibration?.north || 53.9) : (tempCalibration.south || mapCalibration?.south || 53.9)}
+          initialLon={pickingLocationFor === 'NW' ? (tempCalibration.west || mapCalibration?.west || -2.3) : (tempCalibration.east || mapCalibration?.east || -2.3)}
           onCancel={() => setPickingLocationFor(null)}
           onPick={(lat, lon) => {
             if (pickingLocationFor === 'NW') {
@@ -9069,13 +9058,13 @@ export default function App() {
       {mapActionModalMode && currentUser && (
         <MapActionModal
           mode={mapActionModalMode}
-          hasTentPin={Boolean(userData?.tentPin)}
-          canDropHere={Boolean(userData?.location)}
+          hasTentPin={Boolean(myTentPin)}
+          canDropHere={Boolean(userData?.location) && isOnThisMap(userData!)}
           areas={areas}
           onClose={() => setMapActionModalMode(null)}
           onStartMoveTent={() => setIsPlacingTent(true)}
           onDropTentHere={async () => {
-            if (userData?.location) {
+            if (userData?.location && isOnThisMap(userData)) {
               await saveTentPinAt(userData.location);
             }
           }}
@@ -9120,6 +9109,7 @@ export default function App() {
           friendsData={friendsData}
           onClose={() => setShowWrappedModal(false)}
           isFestival={isFestivalWrapped}
+          festivalName={wrappedFestivalId ? FESTIVALS[wrappedFestivalId].name : undefined}
         />
       )}
 
@@ -9339,6 +9329,7 @@ export default function App() {
       {/* Schedule Modal */}
       {showScheduleModal && userData && (
         <ScheduleModal
+          festivalId={festivalId}
           userData={userData}
           viewingUser={scheduleViewingUser}
           onClose={() => {
