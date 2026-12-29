@@ -9,7 +9,7 @@ import {
 } from 'react-icons/fa';
 import { getAvatarUrl } from './utils/userUtils';
 import {
-  GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult
+  getRedirectResult
 } from "firebase/auth";
 import { useAuth, type UserData, type Point } from './contexts/AuthContext';
 import SupportSystem from './components/SupportSystem';
@@ -20,6 +20,10 @@ import {
 import { auth, db, getMessagingSafe } from './firebase';
 import { onMessage } from "firebase/messaging";
 import { apiPost, sendPushNotification } from './utils/apiClient';
+import { signInWithGoogle } from './utils/signIn';
+import { isNativeApp, PUBLIC_ORIGIN } from './utils/platform';
+import { buyWithPlay, getPlayPrices, syncPlayPurchases } from './utils/playBilling';
+import EmailSignIn from './components/EmailSignIn';
 import {
   getPushEnvironment,
   normalizeNotificationPrefs,
@@ -198,7 +202,6 @@ const FriendStatus = ({ friend, mySquadId }: { friend: UserData, mySquadId?: str
 };
 
 // --- Utility & Helper Functions (Pure / Firestore) ---
-const getPublicProfileCollection = () => collection(db, 'public/user_profiles/users');
 const getUserDocRef = (uid: string) => doc(db, 'users', uid);
 
 // --- Main Component ---
@@ -447,7 +450,7 @@ export default function App() {
           const inviter = params.get('inviter');
 
           if (addFriend) {
-            localStorage.setItem('parkedAddFriend', addFriend);
+            if (!currentUser) localStorage.setItem('parkedAddFriend', addFriend);
             if (currentUser && addFriend !== currentUser.uid) {
               handleSendFriendRequest(addFriend);
               // Feedback is handled inside handleSendFriendRequest
@@ -455,7 +458,7 @@ export default function App() {
           }
 
           if (inviteSquad && inviter) {
-            localStorage.setItem('parkedInviteSquad', JSON.stringify({ squadId: inviteSquad, inviter }));
+            if (!currentUser) localStorage.setItem('parkedInviteSquad', JSON.stringify({ squadId: inviteSquad, inviter }));
             if (currentUser && inviter !== currentUser.uid) {
               handleSendSquadJoinRequest(inviteSquad, inviter);
               // Feedback is handled inside handleSendSquadJoinRequest
@@ -681,16 +684,19 @@ export default function App() {
     );
   };
   useEffect(() => {
+    // The rules only allow signed-in reads, and a refused listener never restarts by itself
+    if (!currentUser?.uid) return;
     const unsub = onSnapshot(doc(db, "config", "gps"), (doc) => {
       if (doc.exists() && doc.data().refreshInterval) {
         setGpsRefreshInterval(doc.data().refreshInterval);
       }
     });
     return () => unsub();
-  }, []);
+  }, [currentUser?.uid]);
 
   // Fetch Payment/Upgrade config
   useEffect(() => {
+    if (!currentUser?.uid) return;
     const unsub = onSnapshot(doc(db, "config", "payments"), (doc) => {
       // If doc doesn't exist or field is missing, default to TRUE (allow upgrades)
       if (doc.exists() && doc.data().upgradesEnabled !== undefined) {
@@ -701,10 +707,11 @@ export default function App() {
     });
 
     return () => unsub();
-  }, []);
+  }, [currentUser?.uid]);
 
   // Fetch Features config
   useEffect(() => {
+    if (!currentUser?.uid) return;
     const unsub = onSnapshot(doc(db, "config", "features"), (doc) => {
       if (doc.exists()) {
         const data = doc.data();
@@ -723,7 +730,7 @@ export default function App() {
     });
 
     return () => unsub();
-  }, []);
+  }, [currentUser?.uid]);
 
   // Dev Mode: Fetch all users for map overlay
   useEffect(() => {
@@ -1158,6 +1165,17 @@ export default function App() {
     setLastSubVerify(Date.now());
   }, [currentUser?.uid, userData?.tier]);
 
+  // --- Google Play: finish purchases that were paid for but not granted, and load Google's price ---
+  const [personalisePrice, setPersonalisePrice] = useState<string | undefined>();
+  const hasProfile = Boolean(userData?.uid);
+  useEffect(() => {
+    if (!isNativeApp || !currentUser?.uid || !hasProfile) return;
+    syncPlayPurchases(currentUser.uid).catch((err) => console.warn('Play purchase sync failed:', err));
+    getPlayPrices()
+      .then((prices) => setPersonalisePrice(prices.personalise_package))
+      .catch((err) => console.warn('Play prices unavailable:', err));
+  }, [currentUser?.uid, hasProfile]);
+
   // --- Payment Pending UI Trigger ---
   useEffect(() => {
     if (userData?.isPaymentPending && !activeModal && paymentStatus !== 'success' && paymentStatus !== 'failed') {
@@ -1257,6 +1275,7 @@ export default function App() {
 
   useEffect(() => {
     // Fetch Map Calibration
+    if (!currentUser?.uid) return;
     const unsub = onSnapshot(doc(db, "config", "map"), (doc) => {
       if (doc.exists()) {
         setMapCalibration(doc.data() as GPSBounds);
@@ -1265,7 +1284,7 @@ export default function App() {
       }
     });
     return () => unsub();
-  }, [currentUser]);
+  }, [currentUser?.uid]);
 
   const updateGpsLocation = useCallback(async () => {
     const currentUserUid = currentUser?.uid;
@@ -1713,6 +1732,17 @@ export default function App() {
     if (!currentUser) return;
     setLoading(true);
     try {
+      if (isNativeApp) {
+        const result = await buyWithPlay('personalise_package', currentUser.uid);
+        if (result === 'success') {
+          setShowPersonaliseModal(false);
+          showAlert('Personalise Package unlocked!');
+        } else if (result === 'pending') {
+          showAlert('Payment pending. It will unlock as soon as Google confirms it.');
+        }
+        return;
+      }
+
       const data = await apiPost<{ url?: string; sessionId?: string; purchaseId?: string }>(
         '/api/create-checkout-session',
         {
@@ -1743,6 +1773,7 @@ export default function App() {
     if (!currentUser) return;
     setLoading(true);
     try {
+      await syncPlayPurchases(currentUser.uid).catch(() => 0);
       const res = await apiPost<{ restored: boolean; restoredPersonalise?: boolean; message?: string }>(
         '/api/restore-purchases',
         {}
@@ -1769,7 +1800,7 @@ export default function App() {
   const copyInviteLink = async () => {
     setFriendEmail('');
     if (!currentUser?.uid) return;
-    const inviteLink = `${window.location.origin}?invite=${currentUser.uid}`;
+    const inviteLink = `${PUBLIC_ORIGIN}?invite=${currentUser.uid}`;
     try {
       await navigator.clipboard.writeText(inviteLink);
       showAlert("Invite link copied to clipboard!");
@@ -2200,9 +2231,11 @@ export default function App() {
           console.error("Initial GPS request failed:", err);
           setGpsRefreshButtonText(null);
           if (err.code === 1) {
-            showAlert("GPS Permission Denied. \n\nOn iPhone: \n1. Settings > Privacy > Location Services > Ensure 'ON'. \n2. Scroll down to 'Safari Websites' (or this app name if on Home Screen) and set to 'While Using'. \n3. Ensure 'Precise Location' is ON. \n4. Turn off 'Low Power Mode'.");
+            showAlert(isNativeApp
+              ? "Location is turned off for Herd Search.\n\nOpen Settings > Apps > Herd Search > Permissions > Location and choose 'Allow only while using the app', then try again. You can still use Check In without it."
+              : "GPS Permission Denied. \n\nOn iPhone: \n1. Settings > Privacy > Location Services > Ensure 'ON'. \n2. Scroll down to 'Safari Websites' (or this app name if on Home Screen) and set to 'While Using'. \n3. Ensure 'Precise Location' is ON. \n4. Turn off 'Low Power Mode'.");
           } else {
-            showAlert(`GPS Error: ${err.message || 'Unknown error'}. Try refreshing the page.`);
+            showAlert(`GPS Error: ${err.message || 'Unknown error'}. Please try again.`);
           }
           // Ensure it stays off in DB if it failed
           await updateDoc(getUserDocRef(currentUser.uid), { useGps: false });
@@ -2529,7 +2562,7 @@ export default function App() {
                     width: '100%',
                     background: myVote === 'yes' ? 'linear-gradient(45deg, var(--primary), var(--secondary))' : '#333',
                     color: myVote === 'yes' ? '#000' : 'white',
-                    opacity: myVote && myVote !== 'yes' ? 0.3 : 1,
+                    opacity: myVote && myVote !== 'yes' ? 0.6 : 1,
                     border: 'none',
                     fontSize: '1rem',
                     padding: '12px'
@@ -2546,7 +2579,8 @@ export default function App() {
                   style={{
                     width: '100%',
                     background: myVote === 'no' ? 'var(--error)' : '#333',
-                    opacity: myVote && myVote !== 'no' ? 0.3 : 1,
+                    color: myVote === 'no' ? '#000' : 'white',
+                    opacity: myVote && myVote !== 'no' ? 0.6 : 1,
                     border: '1px solid var(--error)',
                     fontSize: '1rem',
                     padding: '12px'
@@ -2844,6 +2878,9 @@ export default function App() {
     return user.subscriptionExpiry > Date.now();
   };
 
+  // An ended pass counts as Free, so returning customers see the upgrade option again
+  const tierNow = (user: UserData) => (hasActiveSubscription(user) ? user.tier || 'free' : 'free');
+
   const isEligibleForCrown = (user: any): boolean => {
     if (!user) return false;
     const hasSub = (user.subscriptionExpiry && user.subscriptionExpiry > Date.now()) || user.isDev;
@@ -2889,6 +2926,7 @@ export default function App() {
   // --- Subscriptions ---
   // --- Area Listener ---
   useEffect(() => {
+    if (!currentUser?.uid) return;
     const unsubscribeAreas = onSnapshot(collection(db, "areas"), (snapshot) => {
       const areasData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Area[];
       setAreas(areasData);
@@ -3812,16 +3850,9 @@ export default function App() {
             onClick={async () => {
               if (authSubmitting) return;
               setAuthSubmitting(true);
-              const provider = new GoogleAuthProvider();
               try {
-                await signInWithPopup(auth, provider);
-              } catch (err: unknown) {
-                const code = (err as { code?: string })?.code || '';
-                if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-                  await signInWithRedirect(auth, provider).catch(() => {});
-                } else if (code !== 'auth/cancelled-popup-request' && code !== 'auth/popup-closed-by-user') {
-                  showAlert('Sign-in failed. Please check your connection and try again.');
-                }
+                const error = await signInWithGoogle();
+                if (error) showAlert(error);
               } finally {
                 setAuthSubmitting(false);
               }
@@ -3852,6 +3883,7 @@ export default function App() {
             <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" width="20" />
             {authSubmitting ? 'Signing in...' : 'Sign in with Google'}
           </button>
+          <EmailSignIn />
 
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '14px', textAlign: 'center' }}>
             By signing in, you agree to our{' '}
@@ -5509,7 +5541,7 @@ export default function App() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         {friend?.photoURL ? (
-                          <img src={friend.photoURL} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
+                          <img src={getAvatarUrl(friend.photoURL, friend.displayName)} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
                         ) : (
                           <div className="avatar" style={{ background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #ffc107', color: '#ffc107' }}>?</div>
                         )}
@@ -5632,7 +5664,7 @@ export default function App() {
                         borderRadius: '12px'
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
-                          <img src={event.user.photoURL} alt="Avatar" className="avatar" style={{ width: '32px', height: '32px', border: isMine ? '1px solid var(--primary)' : '1px solid #444' }} />
+                          <img src={getAvatarUrl(event.user.photoURL, event.user.displayName)} alt="Avatar" className="avatar" style={{ width: '32px', height: '32px', border: isMine ? '1px solid var(--primary)' : '1px solid #444' }} />
                           <div style={{ overflow: 'hidden', flex: 1 }}>
                             <div style={{
                               fontSize: '0.85rem',
@@ -5822,7 +5854,7 @@ export default function App() {
                         </div>
                       );
                     })()}
-                    <img src={member.photoURL || undefined} className="avatar" alt="Avatar" />
+                    <img src={getAvatarUrl(member.photoURL, member.displayName)} className="avatar" alt="Avatar" />
                     <div>
                       <h3>
                         {leaderUid === member.uid && '👑 '}
@@ -5879,7 +5911,7 @@ export default function App() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         {friend?.photoURL ? (
-                          <img src={friend.photoURL} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
+                          <img src={getAvatarUrl(friend.photoURL, friend.displayName)} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
                         ) : (
                           <div className="avatar" style={{ background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #ffc107', color: '#ffc107' }}>?</div>
                         )}
@@ -6119,7 +6151,7 @@ export default function App() {
                 {userData?.subscriptionExpiry && (
                   <div style={{ fontSize: '0.8rem', color: 'var(--secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <FaClock size={12} />
-                    Active Subscription until {new Date(userData.subscriptionExpiry).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
+                    {userData.subscriptionExpiry > Date.now() ? 'Pass active until' : 'Your last pass ended on'} {new Date(userData.subscriptionExpiry).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
                   </div>
                 )}
               </div>
@@ -7073,13 +7105,15 @@ export default function App() {
 
               {/* Support Buttons */}
               <div style={{ display: 'flex', gap: '8px', marginBottom: '1rem' }}>
-                <button
-                  onClick={() => setActiveModal('install')}
-                  className="btn btn-secondary"
-                  style={{ flex: 1, display: 'flex', justifyContent: 'center', gap: '8px' }}
-                >
-                  <span>📱</span> Install App
-                </button>
+                {!isNativeApp && (
+                  <button
+                    onClick={() => setActiveModal('install')}
+                    className="btn btn-secondary"
+                    style={{ flex: 1, display: 'flex', justifyContent: 'center', gap: '8px' }}
+                  >
+                    <span>📱</span> Install App
+                  </button>
+                )}
 
                 <button
                   onClick={() => navigate('/about')}
@@ -7615,20 +7649,20 @@ export default function App() {
                     ${selectedMember.avatarEffects?.includes('spin') ? 'spin-animate' : ''} 
                     ${selectedMember.avatarEffects?.includes('glow') ? 'glow-animate' : ''}
                     ${selectedMember.avatarColor === 'rainbow' ? 'rainbow-animate' : ''}
-                    ${selectedMember.tier !== 'free' && !selectedMember.avatarColor && !selectedMember.avatarEffects?.length ? 'premium-avatar-container' : ''}
+                    ${tierNow(selectedMember) !== 'free' && !selectedMember.avatarColor && !selectedMember.avatarEffects?.length ? 'premium-avatar-container' : ''}
                   `}
                   style={{
                     borderRadius: '50%',
                     padding: '0',
                     border: '3px solid',
-                    borderColor: selectedMember.avatarColor === 'rainbow' ? 'transparent' : (selectedMember.avatarColor || (selectedMember.tier !== 'free' ? 'transparent' : 'var(--primary)')),
+                    borderColor: selectedMember.avatarColor === 'rainbow' ? 'transparent' : (selectedMember.avatarColor || (tierNow(selectedMember) !== 'free' ? 'transparent' : 'var(--primary)')),
                     position: 'relative',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     width: 80,
                     height: 80,
-                    background: (selectedMember.tier !== 'free' && (!selectedMember.avatarColor || selectedMember.avatarColor === 'transparent')) ? 'linear-gradient(45deg, var(--primary), var(--secondary))' : 'transparent',
+                    background: (tierNow(selectedMember) !== 'free' && (!selectedMember.avatarColor || selectedMember.avatarColor === 'transparent')) ? 'linear-gradient(45deg, var(--primary), var(--secondary))' : 'transparent',
                     ...(selectedMember.avatarEffects?.includes('glow') ? { '--glow-color': selectedMember.avatarColor === 'rainbow' ? 'var(--primary)' : (selectedMember.avatarColor || 'var(--primary)') } : {})
                   } as any}
                 >
@@ -7638,7 +7672,7 @@ export default function App() {
                     alt="Avatar"
                     style={{ margin: 0, border: 'none', width: '100%', height: '100%', objectFit: 'cover' }}
                   />
-                  {selectedMember.tier !== 'free' && (
+                  {tierNow(selectedMember) !== 'free' && (
                     <div className="sparkles-overlay" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
                       <div className="sparkle"></div>
                       <div className="sparkle"></div>
@@ -7654,7 +7688,7 @@ export default function App() {
 
               <div
                 onClick={() => {
-                  if (selectedMember.uid === userData?.uid && selectedMember.tier !== 'festival') {
+                  if (selectedMember.uid === userData?.uid && tierNow(selectedMember) !== 'festival') {
                     setSelectedMember(null);
                     navigate('/upgrade');
                   }
@@ -7667,17 +7701,17 @@ export default function App() {
                   fontWeight: '900',
                   textTransform: 'uppercase',
                   letterSpacing: '0.5px',
-                  background: selectedMember.tier === 'festival' ? 'linear-gradient(45deg, #FFD700, #FFA500)' : // Gold for Festival
-                    selectedMember.tier === 'premium' ? 'linear-gradient(45deg, #A020F0, #E0B0FF)' : // Purple for Premium
-                      selectedMember.tier === 'standard' ? 'linear-gradient(45deg, #00C9FF, #92FE9D)' : // Green for Standard
-                        selectedMember.tier === 'basic' ? 'linear-gradient(45deg, #FF7E5F, #FEB47B)' : // Orange for Basic
+                  background: tierNow(selectedMember) === 'festival' ? 'linear-gradient(45deg, #FFD700, #FFA500)' : // Gold for Festival
+                    tierNow(selectedMember) === 'premium' ? 'linear-gradient(45deg, #A020F0, #E0B0FF)' : // Purple for Premium
+                      tierNow(selectedMember) === 'standard' ? 'linear-gradient(45deg, #00C9FF, #92FE9D)' : // Green for Standard
+                        tierNow(selectedMember) === 'basic' ? 'linear-gradient(45deg, #FF7E5F, #FEB47B)' : // Orange for Basic
                           'rgba(255,255,255,0.1)',
-                  color: (selectedMember.tier && selectedMember.tier !== 'free') ? 'black' : '#aaa',
+                  color: (tierNow(selectedMember) && tierNow(selectedMember) !== 'free') ? 'black' : '#aaa',
                   marginBottom: '1rem',
-                  cursor: (selectedMember.uid === userData?.uid && selectedMember.tier !== 'festival') ? 'pointer' : 'default'
+                  cursor: (selectedMember.uid === userData?.uid && tierNow(selectedMember) !== 'festival') ? 'pointer' : 'default'
                 }}
               >
-                {(PLANS.find(p => p.id === selectedMember.tier)?.name || 'Free Plan')}
+                {(PLANS.find(p => p.id === tierNow(selectedMember))?.name || 'Free Plan')}
               </div>
 
               {selectedMemberContext !== 'friend' && selectedMember.uid !== userData?.uid && (() => {
@@ -8000,7 +8034,7 @@ export default function App() {
                 {/* Invite to Squad */}
                 {selectedMember.squadId !== userData?.squadId && userData?.squadId && getSquadLeaderUid() === userData?.uid && selectedMember.uid !== userData?.uid && (
                   <button onClick={() => {
-                    if (userData?.tier === 'free') {
+                    if (!hasActiveSubscription(userData)) {
                       setAlertMessage("Free tier users cannot invite friends to a squad.");
                       setAlertIsUpgrade(true);
                       setActiveModal('alert');
@@ -8434,7 +8468,7 @@ export default function App() {
                                 src={photoURL}
                                 alt="Avatar"
                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                onError={(e) => { (e.target as HTMLImageElement).src = 'https://ui-avatars.com/api/?name=' + encodeURIComponent(displayName) + '&background=random'; }}
+                                onError={(e) => { (e.target as HTMLImageElement).src = getAvatarUrl(null, displayName); }}
                               />
                             ) : (
                               <div style={{ fontSize: '1.2rem', color: '#555' }}><FaUser /></div>
@@ -8816,15 +8850,14 @@ export default function App() {
                     return;
                   }
 
-                  const q = query(getPublicProfileCollection(), where("email", "==", email));
-                  const querySnapshot = await getDocs(q);
+                  const { user: found } = await apiPost<{ user: { uid: string } | null }>('/api/squad-actions', { action: 'findUserByEmail', email });
 
-                  if (querySnapshot.empty) {
+                  if (!found) {
                     showAlert("Friend not found, has not yet signed up.", true);
                     return;
                   }
 
-                  const friendUid = querySnapshot.docs[0].id;
+                  const friendUid = found.uid;
                   const userFriends = userData?.friends || [];
 
                   if (userFriends.includes(friendUid)) {
@@ -9329,8 +9362,8 @@ export default function App() {
                   <QRCode
                     value={
                       activeQRModal === 'friend'
-                        ? `${window.location.origin}/?addFriend=${currentUser.uid}`
-                        : `${window.location.origin}/?inviteSquad=${userData?.squadId}&inviter=${currentUser.uid}`
+                        ? `${PUBLIC_ORIGIN}/?addFriend=${currentUser.uid}`
+                        : `${PUBLIC_ORIGIN}/?inviteSquad=${userData?.squadId}&inviter=${currentUser.uid}`
                     }
                     size={220}
                     style={{ height: "auto", maxWidth: "100%", width: "100%" }}
@@ -9363,6 +9396,7 @@ export default function App() {
           onClose={() => setShowPersonaliseModal(false)}
           onPurchase={handlePurchasePersonalise}
           onRestore={handleRestorePersonalise}
+          price={personalisePrice}
           loading={loading}
         />
       )}

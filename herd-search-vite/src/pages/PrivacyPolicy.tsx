@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
-
-const SUPPORT_EMAIL = import.meta.env.VITE_SUPPORT_EMAIL || 'support@herdsearch.app';
+import { SUPPORT_EMAIL } from '../utils/platform';
 
 export default function PrivacyPolicy() {
   return (
@@ -51,13 +50,13 @@ export default function PrivacyPolicy() {
       >
         <h1 style={{ marginTop: 0, color: 'var(--secondary)', fontSize: '1.75rem' }}>Privacy Policy</h1>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-          Last Updated: June 2026
+          Last Updated: December 2026
         </p>
 
         <section style={{ marginBottom: '1.5rem' }}>
           <h2 style={{ fontSize: '1.15rem', color: 'var(--primary)' }}>1. Information We Collect</h2>
           <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-main)' }}>
-            <li><strong>Account Information:</strong> Your display name, email address, and profile photo provided via Google Sign-In (Firebase Authentication).</li>
+            <li><strong>Account Information:</strong> Your display name, email address, and profile photo provided when you sign in with Google or create an account with email (Firebase Authentication).</li>
             <li><strong>Location Data:</strong> GPS coordinates or manually selected festival zones, shared only with your approved friends and active squad members. You can pause live tracking or enable Ghost Mode at any time.</li>
             <li><strong>Squad &amp; Social Activity:</strong> Friend connections, squad memberships, squad chat messages, votes, personal festival schedules, and daily festival recap stats.</li>
             <li><strong>Notification Tokens:</strong> Push notification device tokens (Firebase Cloud Messaging) only when you opt in to alerts.</li>
@@ -76,6 +75,7 @@ export default function PrivacyPolicy() {
           <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-main)' }}>
             <li><strong>Google Firebase (Auth, Firestore, Cloud Messaging):</strong> Authentication, real-time database storage, and push notifications.</li>
             <li><strong>Stripe:</strong> Payment processing for one-time 30-day squad plans and the Personalise Package. We never see or store your card details.</li>
+            <li><strong>Google Play:</strong> Payment processing for purchases made in the Android app. We receive an order reference, never your card details.</li>
             <li><strong>Vercel:</strong> Hosting of the web application and secure API endpoints.</li>
           </ul>
         </section>

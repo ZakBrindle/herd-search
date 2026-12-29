@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
-
-const SUPPORT_EMAIL = import.meta.env.VITE_SUPPORT_EMAIL || 'support@herdsearch.app';
+import { SUPPORT_EMAIL } from '../utils/platform';
 
 export default function TermsOfService() {
     return (
@@ -67,7 +66,7 @@ export default function TermsOfService() {
 
                 <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>3. Payments &amp; Refunds</h2>
                 <p style={{ color: 'var(--text-muted)' }}>
-                    Upgrading a squad tier is a one-time payment granting 30 days of expanded squad capacity (no automatic recurring billing). The Personalise Package is a one-time permanent unlock. Payments are processed securely via Stripe. If you experience a billing issue, contact support within 14 days.
+                    Upgrading a squad tier is a one-time payment granting 30 days of expanded squad capacity (no automatic recurring billing). The Personalise Package is a one-time permanent unlock. Payments are processed securely by Stripe on the website and by Google Play in the Android app. Google Play purchases are also covered by Google Play's refund policy. If you experience a billing issue, contact support within 14 days.
                 </p>
 
                 <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>4. User Conduct</h2>

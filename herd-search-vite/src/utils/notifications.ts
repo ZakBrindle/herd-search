@@ -1,6 +1,29 @@
 import { arrayRemove, arrayUnion, doc, updateDoc } from 'firebase/firestore';
 import { getToken } from 'firebase/messaging';
+import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { db, getMessagingSafe } from '../firebase';
+import { isNativeApp } from './platform';
+
+// Android reports its permission asynchronously, so the last known answer is kept for getPushEnvironment()
+let nativePermission: NotificationPermission = 'default';
+const toWebPermission = (receive: string): NotificationPermission =>
+    receive === 'granted' ? 'granted' : receive === 'denied' ? 'denied' : 'default';
+
+if (isNativeApp) {
+    FirebaseMessaging.checkPermissions()
+        .then(({ receive }) => { nativePermission = toWebPermission(receive); })
+        .catch(() => {});
+    FirebaseMessaging.addListener('notificationActionPerformed', ({ notification }) => {
+        const url = (notification.data as { url?: string } | undefined)?.url;
+        if (url && /^\/(?![/\\])/.test(url)) window.location.assign(url);
+    }).catch(() => {});
+}
+
+/** Gets this phone's token from Android. The channel ID matches the one the server sends to. */
+async function getNativeToken(): Promise<string> {
+    await FirebaseMessaging.createChannel({ id: 'herd_search_alerts', name: 'Squad and friend alerts', importance: 4 });
+    return (await FirebaseMessaging.getToken()).token;
+}
 
 export interface NotificationPrefs {
     enabled: boolean;
@@ -50,6 +73,10 @@ export function getPushEnvironment(): PushEnvironment {
         };
     }
 
+    if (isNativeApp) {
+        return { isIOS: false, isStandalone: true, requiresHomeScreenInstall: false, isSupported: true, permission: nativePermission };
+    }
+
     const ua = navigator.userAgent || '';
     const isIOS =
         /iPad|iPhone|iPod/.test(ua) ||
@@ -84,6 +111,15 @@ async function getReadyMessagingServiceWorker(): Promise<ServiceWorkerRegistrati
     return reg;
 }
 
+async function saveToken(uid: string, token: string, enable: boolean): Promise<void> {
+    localStorage.setItem(LOCAL_TOKEN_KEY, token);
+    await updateDoc(doc(db, 'users', uid), {
+        fcmToken: token,
+        fcmTokens: arrayUnion(token),
+        ...(enable ? { 'notificationPrefs.enabled': true } : {}),
+    });
+}
+
 export async function registerAndSubscribePush(uid: string): Promise<{
     ok: boolean;
     permission: NotificationPermission | 'unsupported';
@@ -104,6 +140,15 @@ export async function registerAndSubscribePush(uid: string): Promise<{
             permission: 'unsupported',
             reason: 'Push notifications are not supported in this browser.',
         };
+    }
+
+    if (isNativeApp) {
+        nativePermission = toWebPermission((await FirebaseMessaging.requestPermissions()).receive);
+        if (nativePermission !== 'granted') {
+            return { ok: false, permission: nativePermission, reason: 'Notifications are off. You can allow them in Android Settings > Apps > Herd Search.' };
+        }
+        await saveToken(uid, await getNativeToken(), true);
+        return { ok: true, permission: 'granted' };
     }
 
     const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
@@ -151,12 +196,7 @@ export async function registerAndSubscribePush(uid: string): Promise<{
         };
     }
 
-    localStorage.setItem(LOCAL_TOKEN_KEY, token);
-    await updateDoc(doc(db, 'users', uid), {
-        fcmToken: token,
-        fcmTokens: arrayUnion(token),
-        'notificationPrefs.enabled': true,
-    });
+    await saveToken(uid, token, true);
 
     return { ok: true, permission: 'granted' };
 }
@@ -172,6 +212,16 @@ export async function syncExistingPushToken(uid: string, prefs?: Partial<Notific
     const env = getPushEnvironment();
     if (!env.isSupported || env.permission !== 'granted') return;
 
+    if (isNativeApp) {
+        try {
+            const token = await getNativeToken();
+            if (localStorage.getItem(LOCAL_TOKEN_KEY) !== token) await saveToken(uid, token, false);
+        } catch (err) {
+            console.warn('Silent push token sync failed:', err);
+        }
+        return;
+    }
+
     const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
     if (!vapidKey) return;
 
@@ -186,11 +236,7 @@ export async function syncExistingPushToken(uid: string, prefs?: Partial<Notific
         if (token) {
             const prev = localStorage.getItem(LOCAL_TOKEN_KEY);
             if (prev !== token) {
-                localStorage.setItem(LOCAL_TOKEN_KEY, token);
-                await updateDoc(doc(db, 'users', uid), {
-                    fcmToken: token,
-                    fcmTokens: arrayUnion(token),
-                });
+                await saveToken(uid, token, false);
             }
         }
     } catch (err) {

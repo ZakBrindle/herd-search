@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { sendPushNotification } from '../utils/apiClient';
+import { getAvatarUrl } from '../utils/userUtils';
 import type { UserData } from '../contexts/AuthContext';
 import { FaComments, FaReply } from 'react-icons/fa';
 import VoteResultsModal from './modals/VoteResultsModal';
@@ -278,7 +279,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                     }}
                 >
                     <img
-                        src={sender.photoURL}
+                        src={getAvatarUrl(sender.photoURL, sender.displayName || msg.senderName)}
                         alt={msg.senderName}
                         style={{
                             width: '100%',

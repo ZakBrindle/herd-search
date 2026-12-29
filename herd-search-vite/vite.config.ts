@@ -1,8 +1,14 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ command, mode }) => {
+  // People are told to email this address to delete their account, so never ship without a real one
+  if (command === 'build' && !loadEnv(mode, process.cwd(), 'VITE_').VITE_SUPPORT_EMAIL) {
+    throw new Error('Set VITE_SUPPORT_EMAIL (for local builds, in .env.production.local)')
+  }
+
+  return {
   plugins: [react()],
   server: {
     proxy: {
@@ -25,4 +31,5 @@ export default defineConfig({
       },
     },
   },
+  }
 })

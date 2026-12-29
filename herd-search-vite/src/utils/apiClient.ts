@@ -1,6 +1,7 @@
 import { auth } from '../firebase';
+import { isNativeApp, PUBLIC_ORIGIN } from './platform';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || (isNativeApp ? PUBLIC_ORIGIN : '')).replace(/\/$/, '');
 
 export function apiUrl(path: string): string {
     const normalized = path.startsWith('/') ? path : `/${path}`;

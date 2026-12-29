@@ -7,8 +7,8 @@ android {
         applicationId "com.herdsearch.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.0.1"
+        versionCode 3
+        versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -50,5 +50,9 @@ try {
         apply plugin: 'com.google.gms.google-services'
     }
 } catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+    // Without this file Google sign-in and notifications cannot work, so never ship a release without it
+    if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
+        throw new GradleException('android/app/google-services.json is missing. Download it from Firebase Console before building a release.')
+    }
+    logger.warn('google-services.json not found: Google sign-in and notifications will not work in this build')
 }

@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiPost } from '../utils/apiClient';
-
-const SUPPORT_EMAIL = import.meta.env.VITE_SUPPORT_EMAIL || 'support@herdsearch.app';
+import { SUPPORT_EMAIL } from '../utils/platform';
 
 export default function DeleteAccountPage() {
   const { currentUser, signOut } = useAuth();

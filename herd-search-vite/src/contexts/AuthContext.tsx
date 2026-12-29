@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { type User, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
-import { doc, onSnapshot, getDoc, setDoc, updateDoc, collection, addDoc, type DocumentData } from 'firebase/firestore';
+import { doc, onSnapshot, getDoc, setDoc, updateDoc, collection, addDoc, deleteField, type DocumentData } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import {
     DEFAULT_NOTIFICATION_PREFS,
@@ -112,7 +112,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                         await setDoc(publicProfileRef, {
                             uid: profileData.uid,
                             displayName: profileData.displayName,
-                            email: profileData.email,
                             photoURL: profileData.photoURL,
                         });
 
@@ -128,6 +127,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                             squadOwnerId: user.uid,
                         });
                     } else {
+                        // Profiles used to include the email address, where any signed-in user could read it
+                        updateDoc(publicProfileRef, { email: deleteField() }).catch(() => {});
+
                         const data = userDoc.data();
                         const updates: Record<string, unknown> = {};
                         if (!data?.squadId) {

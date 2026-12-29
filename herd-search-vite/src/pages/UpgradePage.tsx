@@ -5,6 +5,8 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { PLANS, TIER_LIMITS } from '../constants/plans';
 import { apiPost } from '../utils/apiClient';
+import { isNativeApp } from '../utils/platform';
+import { buyWithPlay, getPlayPrices, syncPlayPurchases } from '../utils/playBilling';
 import { FaChevronLeft } from 'react-icons/fa';
 
 const UpgradePage = () => {
@@ -13,6 +15,17 @@ const UpgradePage = () => {
     const [upgradesEnabled, setUpgradesEnabled] = useState(true);
     const [loading, setLoading] = useState(false);
     const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
+    // Android only: what Google will charge. Null while loading, empty when Google Play is unavailable.
+    const [playPrices, setPlayPrices] = useState<Record<string, string> | null>(null);
+
+    useEffect(() => {
+        if (!isNativeApp) return;
+        getPlayPrices().then(setPlayPrices).catch((err) => {
+            console.warn('Play prices unavailable:', err);
+            setPlayPrices({});
+        });
+    }, []);
 
     // Only verified dev/admins may toggle sandbox mode
     const useSandboxStripe = Boolean(userData?.isDev && localStorage.getItem('useSandboxStripe') === 'true');
@@ -55,6 +68,17 @@ const UpgradePage = () => {
         setFeedback(null);
 
         try {
+            if (isNativeApp) {
+                const result = await buyWithPlay(planId, currentUser.uid);
+                if (result === 'success') {
+                    setFeedback({ type: 'success', text: 'You are all set! Your 30 days start now.' });
+                    setTimeout(() => navigate('/'), 1200);
+                } else if (result === 'pending') {
+                    setFeedback({ type: 'success', text: 'Payment pending. Your pass starts as soon as Google confirms it.' });
+                }
+                return;
+            }
+
             const data = await apiPost<{ url?: string; sessionId?: string; purchaseId?: string }>(
                 '/api/create-checkout-session',
                 {
@@ -90,6 +114,7 @@ const UpgradePage = () => {
         setFeedback(null);
 
         try {
+            await syncPlayPurchases(currentUser.uid).catch(() => 0);
             const res = await apiPost<{
                 restored: boolean;
                 restoredTier?: string | null;
@@ -119,10 +144,10 @@ const UpgradePage = () => {
 
     const visiblePlans = PLANS.filter((p) => {
         if (p.id === 'dev_tier_test' && !userData?.isDev) return false;
+        if (isNativeApp && !playPrices?.[p.id]) return false;
         if (useSandboxStripe) return true;
-        // Show higher plans, or allow extending if already on the top tier
-        if (currentTier === 'festival') return p.id === 'festival';
-        return p.limit > currentLimit;
+        // Show the current plan (to extend it) and anything bigger
+        return p.limit >= currentLimit;
     });
 
     return (
@@ -183,6 +208,8 @@ const UpgradePage = () => {
 
             {feedback && (
                 <div
+                    // The buttons are further down a long page, so bring the answer into view
+                    ref={(el) => el?.scrollIntoView({ block: 'center' })}
                     role="alert"
                     style={{
                         marginBottom: '1.5rem',
@@ -220,6 +247,14 @@ const UpgradePage = () => {
                 )}
             </div>
 
+            {isNativeApp && visiblePlans.length === 0 && (
+                <p role="status" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {playPrices === null
+                        ? 'Loading plans...'
+                        : 'Plans are unavailable right now. Check that you are signed in to Google Play and online, then try again.'}
+                </p>
+            )}
+
             {/* Pricing Grid */}
             <div className="pricing-grid" style={{ marginBottom: '3rem' }}>
                 {visiblePlans.map((plan) => (
@@ -239,7 +274,7 @@ const UpgradePage = () => {
                             {plan.id === 'festival' && <img src="/tier_21_people.png" alt="Festival Group" style={{ width: '100%', height: 'auto', borderRadius: '8px' }} />}
                         </div>
 
-                        <p className="pricing-price">{plan.price}</p>
+                        <p className="pricing-price">{playPrices?.[plan.id] || plan.price}</p>
                         <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '1rem' }}>
                             Up to {plan.limit} {plan.limit === 1 ? 'Friend' : 'Friends'}
                         </p>
@@ -258,7 +293,7 @@ const UpgradePage = () => {
                             }}
                         >
                             {loading
-                                ? 'Redirecting...'
+                                ? 'Please wait...'
                                 : !upgradesEnabled && !userData?.isDev
                                     ? 'Paused'
                                     : currentTier === plan.id

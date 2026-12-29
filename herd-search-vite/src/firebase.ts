@@ -1,6 +1,7 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import { connectAuthEmulator, getAuth } from "firebase/auth";
 import {
+    connectFirestoreEmulator,
     getFirestore,
     initializeFirestore,
     persistentLocalCache,
@@ -20,7 +21,6 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
 
 // Enable IndexedDB offline persistence for weak festival signal, with safe fallback in private browsing
 let firestoreInstance: Firestore;
@@ -34,6 +34,12 @@ try {
     firestoreInstance = getFirestore(app);
 }
 export const db = firestoreInstance;
+
+// Local testing only: `import.meta.env.DEV` is false in every production build
+if (import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === "true") {
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+    connectFirestoreEmulator(db, "127.0.0.1", 8787);
+}
 
 // Lazy & browser-safe Firebase Cloud Messaging initializer (prevents white-screen crash on iOS Safari / private mode)
 let cachedMessaging: Messaging | null = null;

@@ -7,6 +7,7 @@ interface PersonaliseModalProps {
     onPurchase: () => void;
     onRestore: () => void;
     loading?: boolean;
+    price?: string;
 }
 
 const HALO_SKINS = ['/halo-birthday.png', '/halo-purple.png', '/halo-lightning.png'];
@@ -14,7 +15,7 @@ const PARTYHAT_SKINS = ['/party-hat.png', '/dino-hat.png', '/princess-hat.png', 
 const CONE_SKINS = ['/traffic-cone.png', '/traffic-cone-green.png', '/traffic-cone-purple.png', '/traffic-cone-rainbow.png'];
 const PREVIEW_COLORS = ['#00d2ff', '#00f5d4', '#9b5de5', '#f15bb5', '#fee440', 'rainbow'];
 
-const PersonaliseModal: React.FC<PersonaliseModalProps> = ({ onClose, onPurchase, onRestore, loading }) => {
+const PersonaliseModal: React.FC<PersonaliseModalProps> = ({ onClose, onPurchase, onRestore, loading, price }) => {
     const [cycleIndex, setCycleIndex] = useState(0);
 
     useEffect(() => {
@@ -214,7 +215,7 @@ const PersonaliseModal: React.FC<PersonaliseModalProps> = ({ onClose, onPurchase
                     </div>
 
                     <div style={{ fontSize: '2rem', fontWeight: 'bold', marginBottom: '20px', color: 'var(--primary)' }}>
-                        £3.99
+                        {price || '£3.99'}
                     </div>
 
                     <button

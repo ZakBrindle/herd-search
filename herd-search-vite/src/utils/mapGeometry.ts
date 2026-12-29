@@ -30,9 +30,9 @@ export const getTrafficconeImg = (skin?: string): string => {
     return '/traffic-cone.png';
 };
 
-export const isEligibleForCrown = (user: Pick<UserData, 'tier' | 'squadId' | 'squadOwnerId' | 'uid'> | null | undefined): boolean => {
+export const isEligibleForCrown = (user: Pick<UserData, 'tier' | 'subscriptionExpiry' | 'squadId' | 'squadOwnerId' | 'uid'> | null | undefined): boolean => {
     if (!user) return false;
-    const hasSub = Boolean(user.tier && user.tier !== 'free');
+    const hasSub = Boolean(user.tier && user.tier !== 'free' && (user.subscriptionExpiry || 0) > Date.now());
     const isLeader = Boolean(user.squadId && user.squadOwnerId === user.uid);
     return hasSub && isLeader;
 };

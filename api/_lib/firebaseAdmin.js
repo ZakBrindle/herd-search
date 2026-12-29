@@ -47,7 +47,7 @@ export function isAdminDecodedToken(decoded) {
     if (!decoded) return false;
     if (ADMIN_UIDS.includes(decoded.uid)) return true;
     const adminEmail = (process.env.ADMIN_EMAIL || 'z4kbrindle@gmail.com').toLowerCase();
-    return !!(decoded.email && decoded.email.toLowerCase() === adminEmail && decoded.email_verified !== false);
+    return !!(decoded.email && decoded.email.toLowerCase() === adminEmail && decoded.email_verified === true);
 }
 
 /**
@@ -72,6 +72,7 @@ export async function verifyFirebaseAuth(req) {
         return {
             uid: decoded.uid,
             email: decoded.email || '',
+            emailVerified: decoded.email_verified === true,
             name: decoded.name || '',
             isAdmin: isAdminDecodedToken(decoded),
             decoded,
@@ -129,17 +130,88 @@ export function resolveSafeOrigin(candidateUrl, req) {
     return fallbackOrigin;
 }
 
+/** A pass renews from its current expiry when the same tier is still active, otherwise from the purchase time. */
+export function nextExpiry({ currentTier, currentExpiry, tier, from }) {
+    const stillActive = currentTier === tier && typeof currentExpiry === 'number' && currentExpiry > from;
+    return (stillActive ? currentExpiry : from) + THIRTY_DAYS_MS;
+}
+
+export function tierFields(tier, expiresAt) {
+    return {
+        tier,
+        tier_level: tier,
+        subscriptionExpiry: expiresAt,
+        tier_expires_at: expiresAt,
+        subscriptionEndDate: new Date(expiresAt).toISOString(),
+    };
+}
+
 /**
- * Idempotently grants a paid Stripe Checkout Session's entitlement inside a Firestore Transaction.
+ * Grants one paid purchase exactly once. `ledgerRef` identifies the payment (Stripe session or Play token).
+ * Firestore transactions reject any read made after a write, so every read happens first.
  */
+export async function grantPurchase({ db, ledgerRef, ledgerData, userId, tierId, purchaseRef, purchaseFields, newPurchase }) {
+    const userRef = db.collection('users').doc(userId);
+
+    return db.runTransaction(async (tx) => {
+        const ledgerSnap = await tx.get(ledgerRef);
+        const userSnap = await tx.get(userRef);
+        const purchaseSnap = purchaseRef ? await tx.get(purchaseRef) : null;
+
+        if (ledgerSnap.exists) {
+            return { verified: true, alreadyProcessed: true, tierId, status: 'completed' };
+        }
+        if (!userSnap.exists) {
+            const err = new Error('User document not found');
+            err.statusCode = 404;
+            throw err;
+        }
+
+        const now = Date.now();
+        const userData = userSnap.data() || {};
+
+        if (tierId === 'personalise_package') {
+            tx.update(userRef, { unlockedPersonalisePackage: true, isPaymentPending: false });
+        } else {
+            const tier = tierId === 'dev_tier_test' ? 'basic' : tierId;
+            const expiresAt = nextExpiry({
+                currentTier: userData.tier,
+                currentExpiry: userData.subscriptionExpiry,
+                tier,
+                from: now,
+            });
+            tx.update(userRef, { ...tierFields(tier, expiresAt), isPaymentPending: false });
+        }
+
+        const completed = { ...purchaseFields, status: 'completed', updatedAt: now, completedAt: now };
+        if (purchaseSnap?.exists) {
+            tx.update(purchaseRef, completed);
+        } else if (purchaseRef && newPurchase) {
+            tx.set(purchaseRef, {
+                ...newPurchase,
+                userId,
+                userEmail: (userData.email || '').toLowerCase(),
+                userName: userData.displayName || 'Unknown',
+                tier: tierId,
+                actualTierId: tierId,
+                createdAt: now,
+                ...completed,
+            });
+        }
+
+        tx.set(ledgerRef, { ...ledgerData, userId, tierId, redeemedAt: now });
+
+        return { verified: true, alreadyProcessed: false, tierId, status: 'completed' };
+    });
+}
+
+/** Grants a paid Stripe Checkout Session. */
 export async function applyPaidCheckoutSession({ db, session, expectedUserId = null }) {
     if (!session || session.payment_status !== 'paid') {
         return { verified: false, status: session?.payment_status || 'unpaid' };
     }
 
-    const userId = session.metadata?.userId;
-    const tierId = session.metadata?.tierId;
-    const purchaseId = session.metadata?.purchaseId;
+    const { userId, tierId, purchaseId } = session.metadata || {};
 
     if (!userId || !tierId || !PRICES[tierId]) {
         const err = new Error('Invalid checkout session metadata');
@@ -153,76 +225,18 @@ export async function applyPaidCheckoutSession({ db, session, expectedUserId = n
         throw err;
     }
 
-    const sessionRef = db.collection('stripe_sessions').doc(session.id);
-    const userRef = db.collection('users').doc(userId);
-    const purchaseRef = purchaseId ? db.collection('purchases').doc(purchaseId) : null;
-
-    const result = await db.runTransaction(async (tx) => {
-        const existingSessionSnap = await tx.get(sessionRef);
-        if (existingSessionSnap.exists) {
-            return { verified: true, alreadyProcessed: true, tierId, status: 'completed' };
-        }
-
-        const userSnap = await tx.get(userRef);
-        if (!userSnap.exists) {
-            const err = new Error('User document not found');
-            err.statusCode = 404;
-            throw err;
-        }
-
-        const now = Date.now();
-
-        if (tierId === 'personalise_package') {
-            tx.update(userRef, {
-                unlockedPersonalisePackage: true,
-                isPaymentPending: false,
-            });
-        } else {
-            const finalTier = tierId === 'dev_tier_test' ? 'basic' : tierId;
-            const userData = userSnap.data() || {};
-            // If renewing the exact same active tier, stack remaining days cleanly; otherwise grant 30 days from now
-            const baseTime =
-                userData.tier === finalTier &&
-                typeof userData.subscriptionExpiry === 'number' &&
-                userData.subscriptionExpiry > now
-                    ? userData.subscriptionExpiry
-                    : now;
-            const expiresAt = baseTime + THIRTY_DAYS_MS;
-
-            tx.update(userRef, {
-                tier: finalTier,
-                subscriptionExpiry: expiresAt,
-                subscriptionEndDate: new Date(expiresAt).toISOString(),
-                tier_level: finalTier,
-                tier_expires_at: expiresAt,
-                isPaymentPending: false,
-            });
-        }
-
-        if (purchaseRef) {
-            const purchaseSnap = await tx.get(purchaseRef);
-            if (purchaseSnap.exists) {
-                tx.update(purchaseRef, {
-                    status: 'completed',
-                    stripeSessionId: session.id,
-                    updatedAt: now,
-                    completedAt: now,
-                });
-            }
-        }
-
-        tx.set(sessionRef, {
-            userId,
-            tierId,
+    return grantPurchase({
+        db,
+        userId,
+        tierId,
+        ledgerRef: db.collection('stripe_sessions').doc(session.id),
+        ledgerData: {
             purchaseId: purchaseId || null,
             amountTotal: session.amount_total ?? null,
             currency: session.currency ?? 'gbp',
             livemode: Boolean(session.livemode),
-            redeemedAt: now,
-        });
-
-        return { verified: true, alreadyProcessed: false, tierId, status: 'completed' };
+        },
+        purchaseRef: purchaseId ? db.collection('purchases').doc(purchaseId) : null,
+        purchaseFields: { stripeSessionId: session.id },
     });
-
-    return result;
 }

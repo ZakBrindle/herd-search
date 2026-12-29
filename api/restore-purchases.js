@@ -1,6 +1,9 @@
-import { THIRTY_DAYS_MS, getDb, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { getDb, nextExpiry, tierFields, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { handleCors } from './_lib/http.js';
 
 export default async (req, res) => {
+    if (handleCors(req, res)) return;
+
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
         return res.status(405).json({ error: 'Method Not Allowed' });
@@ -25,7 +28,8 @@ export default async (req, res) => {
 
         let docs = byUidSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-        if (docs.length === 0 && authUser.email) {
+        // Only a verified address proves the purchases are theirs (email sign-ups start unverified)
+        if (docs.length === 0 && authUser.email && authUser.emailVerified) {
             const byEmailSnap = await db
                 .collection('purchases')
                 .where('userEmail', '==', authUser.email.toLowerCase())
@@ -48,25 +52,37 @@ export default async (req, res) => {
             restoredPersonalise = true;
         }
 
-        // 2. Check most recent squad tier purchase (strictly excluding personalise_package)
-        const tierPurchases = docs
+        // 2. Replay squad passes oldest first, so back-to-back renewals keep all the days that were paid for
+        const passes = docs
             .filter((p) => p.tier && p.tier !== 'personalise_package' && p.actualTierId !== 'personalise_package')
-            .sort((a, b) => (b.completedAt || b.createdAt || 0) - (a.completedAt || a.createdAt || 0));
+            .map((p) => ({
+                tier: p.tier === 'dev_tier_test' ? 'basic' : p.tier,
+                paidAt: p.completedAt || p.createdAt || 0,
+            }))
+            .sort((x, y) => x.paidAt - y.paidAt);
 
-        if (tierPurchases.length > 0) {
-            const latest = tierPurchases[0];
-            const purchaseTs = latest.completedAt || latest.createdAt || 0;
-            const expiry = purchaseTs + THIRTY_DAYS_MS;
+        let earned = null;
+        for (const pass of passes) {
+            earned = {
+                tier: pass.tier,
+                expiry: nextExpiry({
+                    currentTier: earned?.tier,
+                    currentExpiry: earned?.expiry,
+                    tier: pass.tier,
+                    from: pass.paidAt,
+                }),
+            };
+        }
 
-            if (expiry > now) {
-                const finalTier = latest.tier === 'dev_tier_test' ? 'basic' : latest.tier;
-                updates.tier = finalTier;
-                updates.tier_level = finalTier;
-                updates.subscriptionExpiry = expiry;
-                updates.tier_expires_at = expiry;
-                updates.subscriptionEndDate = new Date(expiry).toISOString();
-                restoredTier = finalTier;
+        if (earned && earned.expiry > now) {
+            const current = (await db.collection('users').doc(authUser.uid).get()).data() || {};
+            const hasLongerAccess =
+                current.tier && current.tier !== 'free' && (current.subscriptionExpiry || 0) >= earned.expiry;
+            // Restoring must never shorten access the user already has
+            if (!hasLongerAccess) {
+                Object.assign(updates, tierFields(earned.tier, earned.expiry));
             }
+            restoredTier = hasLongerAccess ? current.tier : earned.tier;
         }
 
         await db.collection('users').doc(authUser.uid).update(updates);

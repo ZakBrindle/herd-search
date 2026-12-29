@@ -1,4 +1,5 @@
 import { getDb, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { handleCors } from './_lib/http.js';
 
 const TYPE_TO_PREF_KEY = {
     friend_checkin: 'friendCheckIns',
@@ -17,6 +18,18 @@ const INVALID_TOKEN_CODES = new Set([
     'messaging/invalid-registration-token',
     'messaging/mismatched-credential',
 ]);
+
+// Notifications may only open pages inside the app, never an outside site
+function safePath(url) {
+    return typeof url === 'string' && /^\/(?![/\\])/.test(url) ? url : '/';
+}
+
+// These can reach people who are not friends yet, so the sender does not get to choose the wording
+const REQUEST_TYPES = {
+    friend_request: { collection: 'friendRequests', title: 'New Friend Request! 👥', body: (n) => `${n} sent you a friend request!` },
+    squad_invite: { collection: 'squadInvites', title: 'Squad Invite! 🤝', body: (n) => `${n} invited you to join their squad!` },
+    squad_request: { collection: 'squadJoinRequests', title: 'New Squad Request! 🛡️', body: (n) => `${n} wants to join your squad.` },
+};
 
 function extractUserTokens(userData) {
     const tokens = new Set();
@@ -72,10 +85,10 @@ export async function dispatchPushToUsers({ db, messaging, recipientUids, type, 
 
     const stringData = {
         type: String(type || 'general'),
-        url: String(data?.url || '/'),
+        url: safePath(data?.url),
     };
     for (const [k, v] of Object.entries(data || {})) {
-        if (v !== undefined && v !== null) {
+        if (k !== 'url' && v !== undefined && v !== null) {
             stringData[k] = String(v);
         }
     }
@@ -161,6 +174,8 @@ export async function dispatchPushToUsers({ db, messaging, recipientUids, type, 
 }
 
 export default async (req, res) => {
+    if (handleCors(req, res)) return;
+
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
         return res.status(405).json({ error: 'Method Not Allowed' });
@@ -173,7 +188,8 @@ export default async (req, res) => {
         return res.status(err.statusCode || 401).json({ error: err.message });
     }
 
-    const { type = 'general', squadId, recipientUids, title, body, data } = req.body || {};
+    const { type = 'general', squadId, recipientUids, data } = req.body || {};
+    let { title, body } = req.body || {};
 
     if (!title || !body || typeof title !== 'string' || typeof body !== 'string') {
         return res.status(400).json({ error: 'Missing title or body' });
@@ -203,9 +219,23 @@ export default async (req, res) => {
 
             if (authUser.isAdmin) {
                 targetUids = filtered;
-            } else if (type === 'friend_request' || type === 'squad_request' || type === 'squad_invite') {
-                // Single-recipient social request notifications are capped to 1 target per call
-                targetUids = filtered.slice(0, 1);
+            } else if (Object.hasOwn(REQUEST_TYPES, type)) {
+                const request = REQUEST_TYPES[type];
+                const target = filtered[0];
+                const pending = target
+                    ? await db.collection(request.collection)
+                          .where('from', '==', authUser.uid)
+                          .where('to', '==', target)
+                          .limit(1)
+                          .get()
+                    : null;
+                if (pending && !pending.empty) {
+                    const caller = await db.collection('users').doc(authUser.uid).get();
+                    const name = String(caller.data()?.displayName || 'Someone').split(' ')[0].slice(0, 30);
+                    title = request.title;
+                    body = request.body(name);
+                    targetUids = [target];
+                }
             } else {
                 // For any other notification (e.g., friend_checkin), restrict strictly to verified friends or squadmates
                 const callerSnap = await db.collection('users').doc(authUser.uid).get();

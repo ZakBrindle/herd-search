@@ -1,5 +1,7 @@
 ext {
     minSdkVersion = 24
+    // Google sign-in through Android's own account picker
+    rgcfaIncludeGoogle = true
     compileSdkVersion = 36
     targetSdkVersion = 36
     androidxActivityVersion = '1.11.0'

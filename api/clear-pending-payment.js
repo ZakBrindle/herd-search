@@ -1,6 +1,9 @@
 import { getDb, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { handleCors } from './_lib/http.js';
 
 export default async (req, res) => {
+    if (handleCors(req, res)) return;
+
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
         return res.status(405).json({ error: 'Method Not Allowed' });

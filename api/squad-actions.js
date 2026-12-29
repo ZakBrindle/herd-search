@@ -1,4 +1,5 @@
 import { TIER_LIMITS, getDb, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { handleCors } from './_lib/http.js';
 
 function isActiveSub(userData) {
     if (!userData) return false;
@@ -49,6 +50,8 @@ async function detachFromPreviousSquadTx(tx, db, uid, userData, newSquadId) {
 }
 
 export default async (req, res) => {
+    if (handleCors(req, res)) return;
+
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
         return res.status(405).json({ error: 'Method Not Allowed' });
@@ -87,6 +90,12 @@ export default async (req, res) => {
                         throw err;
                     }
 
+                    if (reqData.from === authUser.uid || (reqData.status && reqData.status !== 'pending')) {
+                        const err = new Error('This friend request is no longer active');
+                        err.statusCode = 409;
+                        throw err;
+                    }
+
                     const fromUid = reqData.from;
                     tx.update(db.collection('users').doc(authUser.uid), {
                         friends: FieldValue.arrayUnion(fromUid),
@@ -106,13 +115,17 @@ export default async (req, res) => {
                     return res.status(400).json({ error: 'Invalid friendUid' });
                 }
 
+                const friendRef = db.collection('users').doc(friendUid);
                 const batch = db.batch();
                 batch.update(db.collection('users').doc(authUser.uid), {
                     friends: FieldValue.arrayRemove(friendUid),
                 });
-                batch.update(db.collection('users').doc(friendUid), {
-                    friends: FieldValue.arrayRemove(authUser.uid),
-                });
+                // The friend may have deleted their account
+                if ((await friendRef.get()).exists) {
+                    batch.update(friendRef, {
+                        friends: FieldValue.arrayRemove(authUser.uid),
+                    });
+                }
                 await batch.commit();
 
                 return res.status(200).json({ ok: true });
@@ -148,6 +161,12 @@ export default async (req, res) => {
                     }
 
                     const targetSquad = targetSquadSnap.data();
+                    // Anyone can create an invite document, so only one from the squad's own leader counts
+                    if (invData.from !== targetSquad.ownerId || (invData.status && invData.status !== 'pending')) {
+                        const err = new Error('This squad invite is no longer valid');
+                        err.statusCode = 403;
+                        throw err;
+                    }
                     const ownerSnap = await tx.get(db.collection('users').doc(targetSquad.ownerId));
                     const ownerData = ownerSnap.exists ? ownerSnap.data() : null;
                     const limit = getEffectiveLimit(ownerData);
@@ -163,19 +182,19 @@ export default async (req, res) => {
                     const meSnap = await tx.get(meRef);
                     const meData = meSnap.exists ? meSnap.data() : {};
 
+                    // Firestore needs every read before the first write, so load the linked friend request first
+                    const frRef = friendRequestId ? db.collection('friendRequests').doc(friendRequestId) : null;
+                    const frSnap = frRef ? await tx.get(frRef) : null;
+
                     // Cleanly leave previous squad so user is never in two squads or leaves a zombie squad
                     await detachFromPreviousSquadTx(tx, db, authUser.uid, meData, invData.squadId);
 
                     // If linked friend request was also supplied, accept friendship atomically
-                    if (friendRequestId) {
-                        const frRef = db.collection('friendRequests').doc(friendRequestId);
-                        const frSnap = await tx.get(frRef);
-                        if (frSnap.exists && frSnap.data().to === authUser.uid) {
-                            const fromUid = frSnap.data().from;
-                            tx.update(meRef, { friends: FieldValue.arrayUnion(fromUid) });
-                            tx.update(db.collection('users').doc(fromUid), { friends: FieldValue.arrayUnion(authUser.uid) });
-                            tx.delete(frRef);
-                        }
+                    if (frSnap?.exists && frSnap.data().to === authUser.uid && frSnap.data().from === invData.from) {
+                        const fromUid = frSnap.data().from;
+                        tx.update(meRef, { friends: FieldValue.arrayUnion(fromUid) });
+                        tx.update(db.collection('users').doc(fromUid), { friends: FieldValue.arrayUnion(authUser.uid) });
+                        tx.delete(frRef);
                     }
 
                     tx.update(targetSquadRef, {
@@ -218,6 +237,12 @@ export default async (req, res) => {
                     if (reqData.to !== authUser.uid) {
                         const err = new Error('Only the squad leader can accept this request');
                         err.statusCode = 403;
+                        throw err;
+                    }
+
+                    if (reqData.from === authUser.uid || (reqData.status && reqData.status !== 'pending')) {
+                        const err = new Error('This join request is no longer active');
+                        err.statusCode = 409;
                         throw err;
                     }
 
@@ -307,6 +332,11 @@ export default async (req, res) => {
 
                     const targetRef = db.collection('users').doc(targetUid);
                     const targetSnap = await tx.get(targetRef);
+                    if (!(squadSnap.data().members || []).includes(targetUid)) {
+                        const err = new Error('That person is not in your squad');
+                        err.statusCode = 409;
+                        throw err;
+                    }
                     const targetName = (targetSnap.data()?.displayName || 'A member').split(' ')[0];
 
                     // Create a fresh solo squad for the kicked user so they are NEVER orphaned!
@@ -439,11 +469,38 @@ export default async (req, res) => {
                 return res.status(200).json({ ok: true });
             }
 
+            case 'findUserByEmail': {
+                // Looked up here so members' email addresses are never readable by other users
+                const email = String(payload.email || '').trim().toLowerCase();
+                const found = email ? await admin.auth().getUserByEmail(email).catch(() => null) : null;
+                // An unverified address could belong to someone impersonating its real owner
+                if (!found || !found.emailVerified) return res.status(200).json({ user: null });
+                const snap = await db.collection('users').doc(found.uid).get();
+                return res.status(200).json({ user: snap.exists ? { uid: found.uid } : null });
+            }
+
             case 'deleteAccount': {
                 // Full self-service account deletion for GDPR & App Store / Play Store compliance
                 const meRef = db.collection('users').doc(authUser.uid);
                 const meSnap = await meRef.get();
                 const meData = meSnap.exists ? meSnap.data() : {};
+
+                // 0. Delete what this user wrote or sent, so nothing is left behind
+                const uid = authUser.uid;
+                const owned = [
+                    ['friendRequests', 'from'], ['friendRequests', 'to'],
+                    ['squadInvites', 'from'], ['squadInvites', 'to'],
+                    ['squadJoinRequests', 'from'], ['squadJoinRequests', 'to'],
+                    ['support_tickets', 'userId'], ['feedback', 'uid'],
+                ].map(([name, field]) => db.collection(name).where(field, '==', uid));
+                if (meData?.squadId) {
+                    owned.push(db.collection('squads').doc(meData.squadId).collection('messages').where('senderId', '==', uid));
+                }
+                const writer = db.bulkWriter();
+                for (const snap of await Promise.all(owned.map((q) => q.get()))) {
+                    snap.docs.forEach((d) => writer.delete(d.ref).catch(() => {}));
+                }
+                await writer.close();
 
                 // 1. Remove from current squad cleanly
                 if (meData?.squadId) {
@@ -455,13 +512,12 @@ export default async (req, res) => {
                 // 2. Remove from friends' lists
                 const friends = Array.isArray(meData?.friends) ? meData.friends : [];
                 if (friends.length > 0) {
-                    const batch = db.batch();
-                    friends.forEach((fUid) => {
-                        batch.update(db.collection('users').doc(fUid), {
+                    // One at a time, so a friend who already left does not block the rest
+                    await Promise.all(friends.map((fUid) =>
+                        db.collection('users').doc(fUid).update({
                             friends: FieldValue.arrayRemove(authUser.uid),
-                        });
-                    });
-                    await batch.commit().catch(() => {});
+                        }).catch(() => {})
+                    ));
                 }
 
                 // 3. Delete dailyStats subcollection, user doc, and public profile

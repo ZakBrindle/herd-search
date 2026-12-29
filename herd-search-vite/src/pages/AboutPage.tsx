@@ -1,3 +1,4 @@
+import { isNativeApp } from '../utils/platform';
 
 import { useNavigate } from 'react-router-dom';
 import { FaMap, FaUserFriends, FaGhost, FaMapMarkerAlt, FaChevronLeft, FaCloudDownloadAlt, FaClock, FaUser } from 'react-icons/fa';
@@ -97,16 +98,16 @@ export default function AboutPage() {
 
                 <div style={{ marginTop: '3rem', textAlign: 'center', color: '#666', fontSize: '0.8rem' }}>
                     <p>Herd Search &copy; 2026</p>
-                    <p>Version 1.0.1 (Beta)</p>
+                    <p>Version 1.1.0</p>
                 </div>
 
-                <button
+                {!isNativeApp && <button
                     onClick={() => navigate('/install')}
                     className="btn btn-secondary w-full"
                     style={{ marginTop: '2rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
                 >
                     How to Install <FaCloudDownloadAlt />
-                </button>
+                </button>}
 
                 <button
                     onClick={() => navigate('/')}

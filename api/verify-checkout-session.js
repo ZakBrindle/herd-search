@@ -4,8 +4,11 @@ import {
     getDb,
     verifyFirebaseAuth,
 } from './_lib/firebaseAdmin.js';
+import { handleCors } from './_lib/http.js';
 
 export default async (req, res) => {
+    if (handleCors(req, res)) return;
+
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
         return res.status(405).json({ error: 'Method Not Allowed' });
@@ -18,7 +21,7 @@ export default async (req, res) => {
         return res.status(err.statusCode || 401).json({ error: err.message });
     }
 
-    const { sessionId, purchaseId, sandboxMode } = req.body || {};
+    const { sessionId, sandboxMode } = req.body || {};
 
     if (!sessionId || typeof sessionId !== 'string') {
         return res.status(400).json({ error: 'Missing sessionId' });
@@ -55,8 +58,8 @@ export default async (req, res) => {
 
         // If session expired or failed, clear pending state so user is never stuck
         if (session.status === 'expired') {
-            await db.collection('users').doc(authUser.uid).update({ isPaymentPending: false });
-            const targetPurchaseId = purchaseId || session.metadata?.purchaseId;
+            await db.collection('users').doc(session.metadata.userId).update({ isPaymentPending: false });
+            const targetPurchaseId = session.metadata?.purchaseId;
             if (targetPurchaseId) {
                 await db.collection('purchases').doc(targetPurchaseId).update({
                     status: 'failed',

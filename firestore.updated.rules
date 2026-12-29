@@ -17,6 +17,24 @@ service cloud.firestore {
       );
     }
 
+    // Only the recipient may answer a request, and only by changing its status. Letting either side edit
+    // 'from' or 'to' would allow someone to forge a request from a person who never sent one.
+    function canAnswerRequest() {
+      return isAdmin() || (
+        request.auth != null &&
+        resource.data.to == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+      );
+    }
+
+    function canDeleteRequest() {
+      return request.auth != null && (
+        resource.data.from == request.auth.uid ||
+        resource.data.to == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
     // --- Users Collection Rules ---
     match /users/{userId} {
       allow read: if request.auth != null && (
@@ -37,7 +55,13 @@ service cloud.firestore {
       // Users can ONLY create their own doc with safe free-tier defaults (prevents signup self-elevation)
       allow create: if request.auth != null &&
         request.auth.uid == userId &&
+        // Friends and squad membership decide whose location you can read, so nobody may start with either
+        request.resource.data.get('friends', []).size() == 0 &&
+        request.resource.data.get('squadId', null) == null &&
+        request.resource.data.get('squadOwnerId', null) == null &&
         (!('tier' in request.resource.data) || request.resource.data.tier == 'free') &&
+        (!('tier_level' in request.resource.data) || request.resource.data.tier_level == 'free') &&
+        (!('tier_expires_at' in request.resource.data) || request.resource.data.tier_expires_at == null) &&
         (!('isDev' in request.resource.data) || request.resource.data.isDev == false || isAdmin()) &&
         (!('unlockedPersonalisePackage' in request.resource.data) || request.resource.data.unlockedPersonalisePackage == false) &&
         (!('subscriptionExpiry' in request.resource.data) || request.resource.data.subscriptionExpiry == null) &&
@@ -85,6 +109,7 @@ service cloud.firestore {
         resource.data.userId == request.auth.uid ||
         (resource.data.keys().hasAll(['userEmail']) &&
          request.auth.token.email != null &&
+         request.auth.token.email_verified == true &&
          resource.data.userEmail.lower() == request.auth.token.email.lower()) ||
         isAdmin()
       );
@@ -96,18 +121,9 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- Stripe Customers Collection Rules ---
-    match /customers/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
-      match /checkout_sessions/{id} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
-      }
-      match /subscriptions/{id} {
-        allow read: if request.auth != null && request.auth.uid == uid;
-      }
-      match /payments/{id} {
-        allow read: if request.auth != null && request.auth.uid == uid;
-      }
+    // --- Redeemed Google Play purchases (Server-only idempotency ledger) ---
+    match /play_purchases/{tokenId} {
+      allow read, write: if false;
     }
 
     match /products/{id} {
@@ -119,6 +135,7 @@ service cloud.firestore {
     // --- Squads Collection Rules (Joins & kicks enforced server-side with TIER_LIMITS) ---
     match /squads/{squadId} {
       allow read: if request.auth != null && (
+        resource == null ||
         request.auth.uid in resource.data.members ||
         isAdmin() ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
@@ -183,12 +200,11 @@ service cloud.firestore {
       );
       allow create: if request.auth != null &&
         request.resource.data.from == request.auth.uid &&
+        request.resource.data.to != request.auth.uid &&
+        get(/databases/$(database)/documents/squads/$(request.resource.data.squadId)).data.ownerId == request.auth.uid &&
         exists(/databases/$(database)/documents/users/$(request.resource.data.to));
-      allow update, delete: if request.auth != null && (
-        resource.data.from == request.auth.uid ||
-        resource.data.to == request.auth.uid ||
-        isAdmin()
-      );
+      allow update: if canAnswerRequest();
+      allow delete: if canDeleteRequest();
     }
 
     // --- Areas Collection Rules ---
@@ -213,16 +229,14 @@ service cloud.firestore {
       allow create: if request.auth != null &&
         request.resource.data.from == request.auth.uid &&
         request.resource.data.to != request.auth.uid;
-      allow update, delete: if request.auth != null && (
-        resource.data.to == request.auth.uid ||
-        resource.data.from == request.auth.uid ||
-        isAdmin()
-      );
+      allow update: if canAnswerRequest();
+      allow delete: if canDeleteRequest();
     }
 
-    // --- Public Profiles (for email lookup & display names) ---
+    // --- Public Profiles (display names & avatars). Listing is blocked: old profiles still hold email addresses ---
     match /public/user_profiles/users/{userId} {
-      allow read: if request.auth != null;
+      allow get: if request.auth != null;
+      allow list: if isAdmin();
       allow write: if request.auth != null && (request.auth.uid == userId || isAdmin());
     }
 
@@ -250,11 +264,8 @@ service cloud.firestore {
       allow create: if request.auth != null &&
         request.resource.data.from == request.auth.uid &&
         request.resource.data.to != request.auth.uid;
-      allow update, delete: if request.auth != null && (
-        resource.data.to == request.auth.uid ||
-        resource.data.from == request.auth.uid ||
-        isAdmin()
-      );
+      allow update: if canAnswerRequest();
+      allow delete: if canDeleteRequest();
     }
 
     // --- Whats On Feature Rules ---
