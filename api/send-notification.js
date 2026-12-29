@@ -185,7 +185,10 @@ export default async (req, res) => {
     try {
         let targetUids = [];
 
-        if (squadId && typeof squadId === 'string') {
+        if (type === 'test') {
+            // Allow an authenticated user to send a real end-to-end test push to their own registered device(s)
+            targetUids = [authUser.uid];
+        } else if (squadId && typeof squadId === 'string') {
             const squadSnap = await db.collection('squads').doc(squadId).get();
             if (!squadSnap.exists) {
                 return res.status(404).json({ error: 'Squad not found' });

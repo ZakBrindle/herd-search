@@ -5,7 +5,7 @@ import inviteToSquadImg from './assets/inviteToSquad.png';
 import welcomeWaveImg from './assets/welcomeWave.png';
 import {
   FaMapMarkerAlt, FaCog, FaTrash, FaPencilAlt, FaMap, FaUserFriends, FaUser, FaTimes, FaGhost, FaComments, FaClock, FaChevronDown, FaCheckCircle, FaSync, FaChevronLeft, FaChevronRight, FaPlus, FaQrcode, FaCamera, FaStar, FaRegStar, FaTint, FaGem, FaUserPlus, FaFirstAid, FaCalendarAlt,
-  FaExpand, FaCompress
+  FaExpand, FaCompress, FaBars, FaVoteYea
 } from 'react-icons/fa';
 import { getAvatarUrl } from './utils/userUtils';
 import {
@@ -15,7 +15,7 @@ import { useAuth, type UserData, type Tier, type Point } from './contexts/AuthCo
 import SupportSystem from './components/SupportSystem';
 import {
   doc, onSnapshot, setDoc, getDoc, updateDoc, collection,
-  query, where, getDocs, addDoc, deleteDoc, deleteField, type DocumentData, limit, orderBy
+  query, where, getDocs, addDoc, deleteDoc, type DocumentData, limit, orderBy
 } from "firebase/firestore";
 import { auth, db, getMessagingSafe } from './firebase';
 import { onMessage } from "firebase/messaging";
@@ -28,14 +28,13 @@ import {
 import NotificationPromptModal from './components/modals/NotificationPromptModal';
 import NotificationSettingsCard from './components/NotificationSettingsCard';
 import MapPinsLayer from './components/MapPinsLayer';
-import MeetupPinModal from './components/modals/MeetupPinModal';
+import MapActionModal from './components/modals/MapActionModal';
 import {
   getPartyhatImg,
   getTrafficconeImg,
   isPointInPolygon,
   clusterUsers,
   formatRelativeTime,
-  type SquadMeetupPin,
 } from './utils/mapGeometry';
 
 // --- Type Definitions ---
@@ -971,9 +970,9 @@ export default function App() {
   const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
   const notificationPromptCheckedRef = useRef(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
-  const [pinPlacementMode, setPinPlacementMode] = useState<'tent' | 'meetup' | null>(null);
-  const [pendingMeetupCoords, setPendingMeetupCoords] = useState<Point | null>(null);
-  const [meetupModalMode, setMeetupModalMode] = useState<'create' | 'view' | 'tent' | null>(null);
+  const [showMapMenu, setShowMapMenu] = useState(false);
+  const [isPlacingTent, setIsPlacingTent] = useState(false);
+  const [mapActionModalMode, setMapActionModalMode] = useState<'tent' | 'vote' | null>(null);
 
   // Only cycle Profile avatar preview skins when the Profile tab is active (stops app-wide re-render storm!)
   useEffect(() => {
@@ -1993,7 +1992,7 @@ export default function App() {
       await updateDoc(getUserDocRef(currentUser.uid), {
         tentPin: { x: pos.x, y: pos.y, updatedAt: Date.now() },
       });
-      setPinPlacementMode(null);
+      setIsPlacingTent(false);
       showAlert("⛺ Private Tent Pin saved on your map!");
     } catch (err) {
       console.error("Failed to save tent pin:", err);
@@ -2012,65 +2011,6 @@ export default function App() {
     }
   };
 
-  const handleSaveMeetupPin = async (note: string, meetTime: string) => {
-    if (!currentUser || !userData?.squadId || !pendingMeetupCoords) return;
-    const firstName = (userData.displayName || 'Someone').split(' ')[0];
-    const newPin: SquadMeetupPin = {
-      x: pendingMeetupCoords.x,
-      y: pendingMeetupCoords.y,
-      note,
-      meetTime: meetTime || undefined,
-      createdByUid: currentUser.uid,
-      createdByName: firstName,
-      createdAt: Date.now(),
-      rsvps: { [currentUser.uid]: firstName },
-    };
-    try {
-      await updateDoc(doc(db, 'squads', userData.squadId), { meetupPin: newPin });
-      setPendingMeetupCoords(null);
-      setPinPlacementMode(null);
-      sendPushNotification({
-        type: 'friend_checkin',
-        squadId: userData.squadId,
-        title: `📌 Meetup Pin from ${firstName}`,
-        body: meetTime ? `${note} (${meetTime})` : note,
-        data: { url: '/?tab=map' },
-      });
-      showAlert("📌 Squad Meetup Pin dropped!");
-    } catch (err) {
-      console.error("Failed to drop meetup pin:", err);
-      showAlert("Could not drop Meetup Pin.");
-    }
-  };
-
-  const handleRsvpMeetupPin = async () => {
-    if (!currentUser || !userData?.squadId) return;
-    const existingPin = squadData?.meetupPin as SquadMeetupPin | undefined;
-    if (!existingPin) return;
-    const hasRsvped = Boolean(existingPin.rsvps?.[currentUser.uid]);
-    const firstName = (userData.displayName || 'Someone').split(' ')[0];
-    try {
-      await updateDoc(doc(db, 'squads', userData.squadId), {
-        [`meetupPin.rsvps.${currentUser.uid}`]: hasRsvped ? deleteField() : firstName,
-      });
-    } catch (err) {
-      console.error("Failed to RSVP meetup pin:", err);
-    }
-  };
-
-  const handleClearMeetupPin = async () => {
-    if (!userData?.squadId) return;
-    try {
-      await updateDoc(doc(db, 'squads', userData.squadId), {
-        meetupPin: deleteField(),
-      });
-      showAlert("Meetup Pin cleared.");
-    } catch (err) {
-      console.error("Failed to clear meetup pin:", err);
-      showAlert("Could not clear Meetup Pin.");
-    }
-  };
-
   const handleCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     if (!canvasRef.current) return;
     const canvas = canvasRef.current;
@@ -2079,18 +2019,6 @@ export default function App() {
       x: (event.clientX - rect.left) / rect.width,
       y: (event.clientY - rect.top) / rect.height
     };
-
-    if (pinPlacementMode === 'tent') {
-      saveTentPinAt(pos);
-      return;
-    }
-
-    if (pinPlacementMode === 'meetup') {
-      setPendingMeetupCoords(pos);
-      setPinPlacementMode(null);
-      setMeetupModalMode('create');
-      return;
-    }
 
     if (isDevMode) {
       if (currentPolygonPoints.current.length > 2) {
@@ -4115,144 +4043,204 @@ export default function App() {
 
           {/* Map */}
           <div className="map-container">
-            {/* 1-Tap Festival Safety Layer Toggles (Water & Med Tent directly on Map!) */}
-            <div style={{
-              position: 'absolute',
-              top: '12px',
-              left: '12px',
-              zIndex: 15,
-              display: 'flex',
-              gap: '8px',
-            }}>
+            {/* Compact Top-Left Burger Menu (Water, Med Tent, Tent Pin, Vote We Go) */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                position: 'absolute',
+                top: '12px',
+                left: '12px',
+                zIndex: 28,
+              }}
+            >
               <button
                 type="button"
-                aria-label="Toggle Water Taps overlay"
-                aria-pressed={Boolean(waterMapExpiry)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setWaterMapExpiry(prev => (prev ? null : Date.now() + 5 * 60 * 1000));
-                }}
+                aria-label="Open map tools menu"
+                aria-expanded={showMapMenu}
+                onClick={() => setShowMapMenu((prev) => !prev)}
                 style={{
-                  minHeight: '38px',
-                  padding: '6px 12px',
-                  borderRadius: '999px',
-                  border: waterMapExpiry ? '1px solid #00d2ff' : '1px solid rgba(255,255,255,0.2)',
-                  background: waterMapExpiry ? 'rgba(0, 210, 255, 0.92)' : 'rgba(15, 15, 26, 0.82)',
-                  color: waterMapExpiry ? '#000' : '#fff',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  cursor: 'pointer',
-                  backdropFilter: 'blur(8px)',
-                }}
-              >
-                <FaTint size={13} /> Water
-              </button>
-              <button
-                type="button"
-                aria-label="Toggle Medical Tent overlay"
-                aria-pressed={Boolean(medTentMapExpiry)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMedTentMapExpiry(prev => (prev ? null : Date.now() + 5 * 60 * 1000));
-                }}
-                style={{
-                  minHeight: '38px',
-                  padding: '6px 12px',
-                  borderRadius: '999px',
-                  border: medTentMapExpiry ? '1px solid #ff5252' : '1px solid rgba(255,255,255,0.2)',
-                  background: medTentMapExpiry ? 'rgba(255, 82, 82, 0.94)' : 'rgba(15, 15, 26, 0.82)',
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '12px',
+                  border: showMapMenu ? '1px solid var(--secondary)' : '1px solid rgba(255,255,255,0.2)',
+                  background: 'rgba(15, 15, 26, 0.85)',
                   color: '#fff',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  display: 'inline-flex',
+                  display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
+                  justifyContent: 'center',
                   cursor: 'pointer',
-                  backdropFilter: 'blur(8px)',
+                  backdropFilter: 'blur(10px)',
+                  boxShadow: '0 4px 14px rgba(0,0,0,0.4)',
+                  position: 'relative',
                 }}
               >
-                <FaFirstAid size={13} /> Med Tent
+                {showMapMenu ? <FaTimes size={17} /> : <FaBars size={17} />}
+                {!showMapMenu && (waterMapExpiry || medTentMapExpiry) && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '6px',
+                      right: '6px',
+                      width: '8px',
+                      height: '8px',
+                      borderRadius: '50%',
+                      background: medTentMapExpiry ? '#ff5252' : '#00d2ff',
+                      border: '1px solid #000',
+                    }}
+                  />
+                )}
               </button>
-            </div>
 
-            {/* 1-Tap Tent Pin & Squad Meetup Pin Controls (Top-Right) */}
-            <div style={{
-              position: 'absolute',
-              top: '12px',
-              right: '12px',
-              zIndex: 15,
-              display: 'flex',
-              gap: '8px',
-            }}>
-              <button
-                type="button"
-                aria-label="My Tent Pin"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMeetupModalMode('tent');
-                }}
-                style={{
-                  minHeight: '38px',
-                  padding: '6px 11px',
-                  borderRadius: '999px',
-                  border: userData?.tentPin ? '1px solid #ffb74d' : '1px solid rgba(255,255,255,0.2)',
-                  background: userData?.tentPin ? 'rgba(255, 183, 77, 0.92)' : 'rgba(15, 15, 26, 0.82)',
-                  color: userData?.tentPin ? '#000' : '#fff',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  cursor: 'pointer',
-                  backdropFilter: 'blur(8px)',
-                }}
-              >
-                ⛺ Tent
-              </button>
-              {userData?.squadId && (
-                <button
-                  type="button"
-                  aria-label="Squad Meetup Pin"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (squadData?.meetupPin) {
-                      setMeetupModalMode('view');
-                    } else {
-                      setPinPlacementMode((prev) => (prev === 'meetup' ? null : 'meetup'));
-                    }
-                  }}
+              {showMapMenu && (
+                <div
+                  role="menu"
                   style={{
-                    minHeight: '38px',
-                    padding: '6px 11px',
-                    borderRadius: '999px',
-                    border: squadData?.meetupPin || pinPlacementMode === 'meetup' ? '1px solid #03dac6' : '1px solid rgba(255,255,255,0.2)',
-                    background: squadData?.meetupPin ? 'rgba(3, 218, 198, 0.92)' : 'rgba(15, 15, 26, 0.82)',
-                    color: squadData?.meetupPin ? '#000' : '#fff',
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    cursor: 'pointer',
-                    backdropFilter: 'blur(8px)',
+                    marginTop: '8px',
+                    width: '210px',
+                    background: 'rgba(18, 18, 28, 0.96)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    borderRadius: '14px',
+                    padding: '6px',
+                    boxShadow: '0 10px 28px rgba(0,0,0,0.65)',
+                    backdropFilter: 'blur(12px)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
                   }}
                 >
-                  📌 Meetup
-                </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setWaterMapExpiry((prev) => (prev ? null : Date.now() + 5 * 60 * 1000));
+                      setShowMapMenu(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      minHeight: '44px',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: waterMapExpiry ? 'rgba(0, 210, 255, 0.18)' : 'transparent',
+                      color: '#fff',
+                      fontSize: '0.88rem',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <FaTint color="#00d2ff" size={14} /> Water Taps
+                    </span>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: waterMapExpiry ? '#00d2ff' : '#888' }}>
+                      {waterMapExpiry ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMedTentMapExpiry((prev) => (prev ? null : Date.now() + 5 * 60 * 1000));
+                      setShowMapMenu(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      minHeight: '44px',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: medTentMapExpiry ? 'rgba(255, 82, 82, 0.2)' : 'transparent',
+                      color: '#fff',
+                      fontSize: '0.88rem',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <FaFirstAid color="#ff5252" size={14} /> Med Tent
+                    </span>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: medTentMapExpiry ? '#ff5252' : '#888' }}>
+                      {medTentMapExpiry ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMapMenu(false);
+                      setMapActionModalMode('tent');
+                    }}
+                    style={{
+                      width: '100%',
+                      minHeight: '44px',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: userData?.tentPin ? 'rgba(255, 183, 77, 0.14)' : 'transparent',
+                      color: '#fff',
+                      fontSize: '0.88rem',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span aria-hidden="true">⛺</span> My Tent Pin
+                    </span>
+                    {userData?.tentPin && (
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#ffb74d' }}>SET</span>
+                    )}
+                  </button>
+
+                  {userData?.squadId && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMapMenu(false);
+                        setMapActionModalMode('vote');
+                      }}
+                      style={{
+                        width: '100%',
+                        minHeight: '44px',
+                        padding: '8px 12px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        background: 'rgba(187, 134, 252, 0.14)',
+                        color: '#fff',
+                        fontSize: '0.88rem',
+                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <FaVoteYea color="var(--primary)" size={14} /> Vote We Go
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* Private Tent Pin + Shared Squad Meetup Pin Overlay */}
+            {/* Private Tent Pin + Tap-Capture Placement Overlay */}
             <MapPinsLayer
               tentPin={userData?.tentPin || null}
-              meetupPin={(squadData?.meetupPin as SquadMeetupPin) || null}
-              pinPlacementMode={pinPlacementMode}
-              onCancelPlacement={() => setPinPlacementMode(null)}
-              onClickTentPin={() => setMeetupModalMode('tent')}
-              onClickMeetupPin={() => setMeetupModalMode('view')}
+              isPlacingTent={isPlacingTent}
+              onPlaceTentAt={saveTentPinAt}
+              onCancelPlacement={() => setIsPlacingTent(false)}
+              onClickTentPin={() => setMapActionModalMode('tent')}
             />
 
             {/* Full Screen Toggle Button */}
@@ -9124,29 +9112,27 @@ export default function App() {
         />
       )}
 
-      {/* Tent Pin & Squad Meetup Pin Modal */}
-      {meetupModalMode && currentUser && (
-        <MeetupPinModal
-          mode={meetupModalMode}
-          existingPin={(squadData?.meetupPin as SquadMeetupPin) || null}
-          currentUid={currentUser.uid}
-          isSquadLeader={Boolean(userData?.squadOwnerId === currentUser.uid)}
+      {/* Tent Pin & Vote We Go Modal */}
+      {mapActionModalMode && currentUser && (
+        <MapActionModal
+          mode={mapActionModalMode}
           hasTentPin={Boolean(userData?.tentPin)}
           canDropHere={Boolean(userData?.location)}
-          onClose={() => {
-            setMeetupModalMode(null);
-            setPendingMeetupCoords(null);
-          }}
-          onSaveMeetup={handleSaveMeetupPin}
-          onRsvpMeetup={handleRsvpMeetupPin}
-          onClearMeetup={handleClearMeetupPin}
-          onStartMoveTent={() => setPinPlacementMode('tent')}
+          areas={areas}
+          onClose={() => setMapActionModalMode(null)}
+          onStartMoveTent={() => setIsPlacingTent(true)}
           onDropTentHere={async () => {
             if (userData?.location) {
               await saveTentPinAt(userData.location);
             }
           }}
           onClearTent={handleClearTentPin}
+          onSelectVoteArea={(areaId) => {
+            const target = areas.find((a) => a.id === areaId);
+            if (target) {
+              startVote(target);
+            }
+          }}
         />
       )}
 

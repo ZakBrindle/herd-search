@@ -1,27 +1,52 @@
 import React from 'react';
-import type { SquadMeetupPin, TentPin } from '../utils/mapGeometry';
+import type { Point } from '../contexts/AuthContext';
+import type { TentPin } from '../utils/mapGeometry';
 
 interface MapPinsLayerProps {
     tentPin?: TentPin | null;
-    meetupPin?: SquadMeetupPin | null;
-    pinPlacementMode: 'tent' | 'meetup' | null;
+    isPlacingTent: boolean;
+    onPlaceTentAt: (pos: Point) => void;
     onCancelPlacement: () => void;
     onClickTentPin: () => void;
-    onClickMeetupPin: () => void;
 }
 
 const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
     tentPin,
-    meetupPin,
-    pinPlacementMode,
+    isPlacingTent,
+    onPlaceTentAt,
     onCancelPlacement,
     onClickTentPin,
-    onClickMeetupPin,
 }) => {
+    const handleOverlayTap = (e: React.MouseEvent<HTMLDivElement>) => {
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const x = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / rect.width));
+        const y = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / rect.height));
+        onPlaceTentAt({ x, y });
+    };
+
     return (
         <>
+            {/* Dedicated full-map tap capture overlay when placing Tent Pin */}
+            {isPlacingTent && (
+                <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Tap anywhere on map to place your Tent Pin"
+                    onClick={handleOverlayTap}
+                    style={{
+                        position: 'absolute',
+                        inset: 0,
+                        zIndex: 24,
+                        cursor: 'crosshair',
+                        background: 'rgba(255, 183, 77, 0.08)',
+                    }}
+                />
+            )}
+
             {/* Placement mode helper banner */}
-            {pinPlacementMode && (
+            {isPlacingTent && (
                 <div
                     onClick={(e) => e.stopPropagation()}
                     style={{
@@ -29,9 +54,9 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
                         bottom: '12px',
                         left: '12px',
                         right: '68px',
-                        zIndex: 25,
+                        zIndex: 26,
                         background: 'rgba(18, 18, 28, 0.94)',
-                        border: `1px solid ${pinPlacementMode === 'tent' ? '#ffb74d' : '#03dac6'}`,
+                        border: '1px solid #ffb74d',
                         borderRadius: '12px',
                         padding: '8px 12px',
                         display: 'flex',
@@ -43,15 +68,13 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
                     }}
                 >
                     <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#fff', lineHeight: 1.3 }}>
-                        {pinPlacementMode === 'tent'
-                            ? '⛺ Tap anywhere on the map to drop your private Tent Pin'
-                            : '📌 Tap anywhere on the map to place a Squad Meetup Pin'}
+                        ⛺ Tap anywhere on the map to drop your private Tent Pin
                     </span>
                     <button
                         type="button"
                         onClick={onCancelPlacement}
                         style={{
-                            background: 'rgba(255,255,255,0.12)',
+                            background: 'rgba(255,255,255,0.14)',
                             border: 'none',
                             color: '#fff',
                             borderRadius: '8px',
@@ -120,68 +143,6 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
                         }}
                     >
                         My Tent
-                    </span>
-                </button>
-            )}
-
-            {/* Shared Squad Meetup Pin */}
-            {meetupPin && (
-                <button
-                    type="button"
-                    aria-label={`Squad Meetup Pin: ${meetupPin.note}`}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onClickMeetupPin();
-                    }}
-                    style={{
-                        position: 'absolute',
-                        left: `${Math.max(2, Math.min(98, meetupPin.x * 100))}%`,
-                        top: `${Math.max(2, Math.min(98, meetupPin.y * 100))}%`,
-                        transform: 'translate(-50%, -50%)',
-                        zIndex: 19,
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                    }}
-                >
-                    <span
-                        className="pulsate"
-                        style={{
-                            width: '34px',
-                            height: '34px',
-                            borderRadius: '50%',
-                            background: 'linear-gradient(135deg, #bb86fc, #03dac6)',
-                            border: '2px solid #fff',
-                            boxShadow: '0 0 14px rgba(3, 218, 198, 0.75)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '1rem',
-                        }}
-                    >
-                        📌
-                    </span>
-                    <span
-                        style={{
-                            marginTop: '3px',
-                            background: 'rgba(0,0,0,0.85)',
-                            color: '#03dac6',
-                            fontSize: '0.68rem',
-                            fontWeight: 700,
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            maxWidth: '120px',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                        }}
-                    >
-                        {meetupPin.meetTime ? `${meetupPin.meetTime} • ` : ''}
-                        {meetupPin.note || 'Meetup'}
                     </span>
                 </button>
             )}

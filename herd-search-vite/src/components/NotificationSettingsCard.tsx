@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { doc, updateDoc } from 'firebase/firestore';
-import { FaBell, FaBellSlash } from 'react-icons/fa';
+import { FaBell, FaBellSlash, FaPaperPlane } from 'react-icons/fa';
 import { db } from '../firebase';
+import { apiPost } from '../utils/apiClient';
 import {
     getPushEnvironment,
     normalizeNotificationPrefs,
@@ -95,6 +96,8 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
     onFeedback,
 }) => {
     const [busy, setBusy] = useState(false);
+    const [testing, setTesting] = useState(false);
+    const [testStatus, setTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
     const prefs = normalizeNotificationPrefs(notificationPrefs);
     const env = getPushEnvironment();
     const isBrowserGranted = env.permission === 'granted';
@@ -103,6 +106,7 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
     const handleMasterToggle = async () => {
         if (busy) return;
         setBusy(true);
+        setTestStatus(null);
         try {
             if (!isMasterOn) {
                 const res = await registerAndSubscribePush(uid);
@@ -136,6 +140,48 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
             onFeedback?.(err instanceof Error ? err.message : 'Failed to save preference.');
         } finally {
             setBusy(false);
+        }
+    };
+
+    const handleSendTestNotification = async () => {
+        if (testing || busy) return;
+        setTesting(true);
+        setTestStatus(null);
+        try {
+            // Ensure current device token is registered before sending test push
+            const reg = await registerAndSubscribePush(uid);
+            if (!reg.ok) {
+                const msg = reg.reason || 'Enable notifications first to run a test.';
+                setTestStatus({ ok: false, text: msg });
+                onFeedback?.(msg);
+                return;
+            }
+
+            const res = await apiPost<{ success?: boolean; successCount?: number; failureCount?: number }>(
+                '/api/send-notification',
+                {
+                    type: 'test',
+                    title: 'Herd Search Test 🔔',
+                    body: 'Push notifications are working on this device!',
+                    data: { url: '/?tab=profile' },
+                }
+            );
+
+            if ((res.successCount || 0) > 0) {
+                const msg = 'Test notification sent! Check your notification tray.';
+                setTestStatus({ ok: true, text: msg });
+                onFeedback?.(msg);
+            } else {
+                const msg = 'No active push subscription responded. Try toggling Push Notifications off and back on.';
+                setTestStatus({ ok: false, text: msg });
+                onFeedback?.(msg);
+            }
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Failed to send test notification.';
+            setTestStatus({ ok: false, text: msg });
+            onFeedback?.(msg);
+        } finally {
+            setTesting(false);
         }
     };
 
@@ -247,6 +293,38 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
                             />
                         </div>
                     ))}
+
+                    <div style={{ marginTop: '0.35rem', paddingTop: '0.85rem', borderTop: '1px solid var(--border)' }}>
+                        <button
+                            type="button"
+                            disabled={testing || busy}
+                            onClick={handleSendTestNotification}
+                            className="btn btn-secondary w-full"
+                            style={{
+                                minHeight: '44px',
+                                borderColor: 'rgba(3, 218, 198, 0.45)',
+                                color: 'var(--secondary)',
+                                fontWeight: 700,
+                            }}
+                        >
+                            <FaPaperPlane size={13} />
+                            {testing ? 'Sending Test...' : 'Send Test Notification'}
+                        </button>
+
+                        {testStatus && (
+                            <p
+                                role="status"
+                                style={{
+                                    margin: '0.6rem 0 0',
+                                    fontSize: '0.8rem',
+                                    textAlign: 'center',
+                                    color: testStatus.ok ? 'var(--secondary)' : '#ffb4c1',
+                                }}
+                            >
+                                {testStatus.text}
+                            </p>
+                        )}
+                    </div>
                 </div>
             )}
         </div>
