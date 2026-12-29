@@ -1,13 +1,14 @@
 import { FaChevronLeft, FaChevronRight, FaMap, FaSearchPlus } from 'react-icons/fa';
-import { closeUpFor, isInView, type MapView } from '../festivals/festivals';
+import { WHOLE_MAP, closeUpFor, closeUpNearest, isInView, type MapView } from '../festivals/festivals';
 
 interface MapViewControlsProps {
+    /** Empty for a map that is easy to read in one picture: then there are no arrows, only a way back out after zooming in. */
     closeUps: MapView[];
-    /** Position in closeUps, or -1 for the whole site. */
-    index: number;
+    /** What is on screen now. */
+    view: MapView;
     /** Close-up to return to from the whole site. */
     startCloseUp: number;
-    onChange: (index: number) => void;
+    onChange: (view: MapView) => void;
     /** Positions of everyone drawn on this map, so an arrow can say who is that way. */
     people: { x: number; y: number }[];
 }
@@ -18,9 +19,11 @@ const glass = {
 } as const;
 
 /** Arrows that step through the close-ups of a large site, and a button for the whole of it. */
-export default function MapViewControls({ closeUps, index, startCloseUp, onChange, people }: MapViewControlsProps) {
+export default function MapViewControls({ closeUps, view, startCloseUp, onChange, people }: MapViewControlsProps) {
+    const index = closeUpNearest(view, closeUps);
     const whole = index < 0;
-    const offView = whole ? [] : people.filter((p) => !isInView(p, closeUps[index]));
+    if (closeUps.length === 0 && view.size > 0.99) return null;
+    const offView = people.filter((p) => !isInView(p, view));
     const nearestCloseUps = offView.map((p) => closeUpFor(p, closeUps));
 
     const arrow = (step: -1 | 1) => {
@@ -31,7 +34,7 @@ export default function MapViewControls({ closeUps, index, startCloseUp, onChang
             <button
                 type="button"
                 aria-label={`Show ${target.name}${count ? `, ${count} of your squad this way` : ''}`}
-                onClick={() => onChange(index + step)}
+                onClick={() => onChange(target)}
                 style={{
                     // The touch area is wider than the tab that shows, so little of the map is covered
                     position: 'absolute', top: '50%', [step < 0 ? 'left' : 'right']: 0, transform: 'translateY(-50%)', zIndex: 45,
@@ -57,9 +60,10 @@ export default function MapViewControls({ closeUps, index, startCloseUp, onChang
     };
 
     const nowhereClose = nearestCloseUps.filter((i) => i < 0).length;
+    const zoomIn = whole && closeUps.length > 0;
     return (
         <>
-            <div aria-live="polite" style={{
+            {closeUps.length > 0 && <div aria-live="polite" style={{
                 ...glass, position: 'absolute', top: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: 44, pointerEvents: 'none',
                 borderRadius: '999px', padding: '4px 12px 5px', fontSize: '0.78rem', fontWeight: 700, whiteSpace: 'nowrap', textAlign: 'center',
             }}>
@@ -69,19 +73,19 @@ export default function MapViewControls({ closeUps, index, startCloseUp, onChang
                         {closeUps.map((v, i) => <span key={v.name} style={{ width: '5px', height: '5px', borderRadius: '50%', background: i === index ? 'var(--secondary)' : 'rgba(255,255,255,0.35)' }} />)}
                     </span>
                 )}
-            </div>
+            </div>}
             {arrow(-1)}
             {arrow(1)}
             <button
                 type="button"
-                aria-label={whole ? 'Zoom in' : `Show the whole site${nowhereClose ? `, ${nowhereClose} of your squad only shown there` : ''}`}
-                onClick={() => onChange(whole ? startCloseUp : -1)}
+                aria-label={zoomIn ? 'Zoom in' : `Show the whole site${nowhereClose ? `, ${nowhereClose} of your squad only shown there` : ''}`}
+                onClick={() => onChange(zoomIn ? closeUps[startCloseUp] : WHOLE_MAP)}
                 style={{
                     ...glass, position: 'absolute', bottom: '16px', left: '12px', zIndex: 45, minWidth: '44px', height: '44px', padding: '0 13px', borderRadius: '999px',
                     cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px',
                 }}
             >
-                {whole ? <><FaSearchPlus size={16} /> Zoom in</> : <><FaMap size={16} />{nowhereClose > 0 && nowhereClose}</>}
+                {zoomIn ? <><FaSearchPlus size={16} /> Zoom in</> : <><FaMap size={16} />{nowhereClose > 0 && nowhereClose}</>}
             </button>
         </>
     );

@@ -126,6 +126,14 @@ export const closeUpFor = (p: MapPoint, closeUps: MapView[]): number => {
     return best ? closeUps.indexOf(best) : -1;
 };
 
+/** Which close-up a view amounts to after free dragging and zooming: the nearest one, or -1 when it shows most of the site. */
+export const closeUpNearest = (view: MapView, closeUps: MapView[]): number => {
+    const same = closeUps.findIndex((v) => v.x === view.x && v.y === view.y && v.size === view.size);
+    if (same >= 0 || view.size > 0.75) return same;
+    const apart = closeUps.map((v) => Math.hypot(v.x + v.size / 2 - view.x - view.size / 2, v.y + v.size / 2 - view.y - view.size / 2));
+    return apart.indexOf(Math.min(...apart));
+};
+
 /** Zones for one festival: its Firestore zones if there are any, otherwise the ones shipped with the app. */
 export const areasForFestival = (allAreas: { id: string; name: string; polygon: MapPoint[]; festivalId?: unknown }[], festivalId: FestivalId): FestivalArea[] => {
     const saved = allAreas.filter((a) => festivalIdOf(a) === festivalId).map((a) => ({ ...a, festivalId }));

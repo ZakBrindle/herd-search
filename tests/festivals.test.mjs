@@ -4,8 +4,9 @@ import {
     KNOWN_EDITIONS, currentOrNextEdition, festivalForDate, festivalIdOf, resolveFestival, scheduleForFestival, scheduleKey,
 } from '../herd-search-vite/src/festivals/calendar.ts';
 import {
-    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, mapImage, mapStyleFor, tentPinFor, withTentPin,
+    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, closeUpNearest, mapImage, mapStyleFor, tentPinFor, withTentPin,
 } from '../herd-search-vite/src/festivals/festivals.ts';
+import { fitView, moveView } from '../herd-search-vite/src/utils/mapView.ts';
 import { isPointInPolygon } from '../herd-search-vite/src/utils/mapGeometry.ts';
 import { EDITIONS, parseScheduleKey, resolveActiveFestivalDay } from '../api/_lib/festivals.js';
 import { mapZones, geoToMap } from '../scripts/kendal-calling/layout.mjs';
@@ -194,4 +195,39 @@ test('close-ups cover every Kendal Calling stage and campsite, and open on the a
     assert.deepEqual(missed, ['Red Gate', 'General Car Park']);
     assert.equal(closeUps[closeUpFor({ x: 0.565, y: 0.6 }, closeUps)].name, 'Arena east');
     assert.deepEqual(FESTIVALS[BH].closeUps, []);
+});
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+const WHOLE = { name: '', x: 0, y: 0, size: 1 };
+const PAGE = { minZoom: 1, maxZoom: 6, frame: { width: 1, height: 1 } };
+
+test('pinching keeps the place between the fingers under them, and dragging moves it with the finger', () => {
+    const zoomed = moveView(WHOLE, { x: 0.3, y: 0.6 }, { x: 0.3, y: 0.6 }, 2, PAGE);
+    near(zoomed.size, 0.5);
+    near(zoomed.x + 0.3 * zoomed.size, 0.3);
+    near(zoomed.y + 0.6 * zoomed.size, 0.6);
+    const dragged = moveView(zoomed, { x: 0.5, y: 0.5 }, { x: 0.6, y: 0.4 }, 1, PAGE);
+    near(dragged.x, zoomed.x - 0.05);
+    near(dragged.y, zoomed.y + 0.05);
+});
+
+test('the map cannot be lost off screen, zoomed in too far, or shrunk on the page', () => {
+    const corner = moveView({ ...WHOLE, size: 0.5 }, { x: 0, y: 0 }, { x: 5, y: -5 }, 1, PAGE);
+    assert.deepEqual([corner.x, corner.y], [0, 0.5]);
+    assert.deepEqual(fitView({ ...WHOLE, x: 0.3, size: 3 }, PAGE), WHOLE);
+    near(moveView(WHOLE, { x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }, 100, PAGE).size, 1 / 6);
+    // Full screen on a tall phone: centred when zoomed out, and an edge can come as far as the middle when zoomed in
+    const TALL = { minZoom: 0.85, maxZoom: 6, frame: { width: 1, height: 2.8 }, loose: true };
+    near(fitView({ ...WHOLE, y: 0.4 }, TALL).y, 0);
+    near(fitView({ ...WHOLE, y: -3, size: 0.5 }, TALL).y, -0.25);
+});
+
+test('the arrows know which close-up a dragged view is nearest to', () => {
+    const { closeUps } = FESTIVALS[KC];
+    closeUps.forEach((v, i) => {
+        assert.equal(closeUpNearest(v, closeUps), i);
+        assert.equal(closeUpNearest({ ...v, x: v.x + 0.01, name: '' }, closeUps), i);
+    });
+    assert.equal(closeUpNearest(WHOLE, closeUps), -1);
+    assert.equal(closeUpNearest({ ...WHOLE, size: 0.4 }, []), -1);
 });
