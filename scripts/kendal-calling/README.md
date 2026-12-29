@@ -6,7 +6,7 @@ The app works with none of this being run: zones, GPS corners and artwork ship i
 | --- | --- |
 | `layout.mjs` | The one source for zones, GPS corners and where everything is drawn. Edit this. |
 | `build-zones.mjs` | Writes `herd-search-vite/src/festivals/kendalCallingZones.ts`. |
-| `build-map.mjs` | Draws every map, the water overlay and the stage badges (about two minutes). |
+| `build-map.mjs` | Draws every map, the water overlay and the stage badges (about two minutes). Add `night` to redraw only the night map. |
 | `seed.mjs` | Copies zones, corners and stages to Firestore so an admin can edit them in the app. |
 
 ## Seeding Firestore
