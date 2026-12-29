@@ -1,6 +1,7 @@
 {
   "short_name": "Herd Search",
   "name": "Herd Search",
+  "description": "Find your friends, coordinate squads, and stay synced at the festival.",
   "icons": [
     {
       "src": "/favicon.ico",
@@ -10,16 +11,19 @@
     {
       "src": "/logo-main.png",
       "type": "image/png",
-      "sizes": "192x192"
+      "sizes": "192x192",
+      "purpose": "any maskable"
     },
     {
       "src": "/apple-touch-icon.png",
       "type": "image/png",
-      "sizes": "512x512"
+      "sizes": "512x512",
+      "purpose": "any"
     }
   ],
-  "start_url": ".",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "theme_color": "#03dac6",
+  "theme_color": "#121212",
   "background_color": "#121212"
 }

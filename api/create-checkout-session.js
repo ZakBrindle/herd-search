@@ -1,49 +1,97 @@
 import Stripe from 'stripe';
-
-const PRICES = {
-    'basic': { amount: 299, name: 'Just the 2 of us (Tier 1)' },
-    'standard': { amount: 499, name: 'Squad of 4 (Tier 2)' },
-    'premium': { amount: 999, name: 'Full Squad (Tier 3)' },
-    'festival': { amount: 1599, name: 'Festival Group (Tier 4)' },
-    'personalise_package': { amount: 399, name: 'Personalise Package' },
-    'dev_tier_test': { amount: 50, name: 'Dev Test Tier (50p)' }, // 50 pence
-};
+import {
+    PRICES,
+    getDb,
+    resolveSafeOrigin,
+    verifyFirebaseAuth,
+} from './_lib/firebaseAdmin.js';
 
 export default async (req, res) => {
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
-        return res.status(405).end('Method Not Allowed');
+        return res.status(405).json({ error: 'Method Not Allowed' });
     }
 
-    const { tierId, userId, purchaseId, successUrl, cancelUrl, sandboxMode } = req.body;
-
-    if (!tierId || !userId || !PRICES[tierId]) {
-        return res.status(400).json({ error: 'Invalid parameters' });
+    let authUser;
+    try {
+        authUser = await verifyFirebaseAuth(req);
+    } catch (err) {
+        return res.status(err.statusCode || 401).json({ error: err.message });
     }
 
-    // Use Sandbox key if requested, otherwise Production key
-    const apiKey = sandboxMode ? process.env.STRIPE_SANDBOX_API : process.env.STRIPE_SECRET_KEY;
+    const { tierId, successUrl, cancelUrl, sandboxMode } = req.body || {};
 
-    if (!apiKey) {
-        console.error('Stripe API Key missing for mode:', sandboxMode ? 'Sandbox' : 'Production');
-        return res.status(500).json({ error: 'Configuration Error' });
+    if (!tierId || !PRICES[tierId]) {
+        return res.status(400).json({ error: 'Invalid tierId' });
     }
 
-    const stripe = new Stripe(apiKey);
     const priceInfo = PRICES[tierId];
 
+    // Restrict dev test tier strictly to verified admins
+    if (priceInfo.adminOnly && !authUser.isAdmin) {
+        return res.status(403).json({ error: 'This plan is restricted to administrators' });
+    }
+
+    // Only verified admins can ever request Stripe sandbox mode
+    const useSandbox = Boolean(sandboxMode && authUser.isAdmin);
+    const apiKey = useSandbox ? process.env.STRIPE_SANDBOX_API : process.env.STRIPE_SECRET_KEY;
+
+    if (!apiKey) {
+        console.error('Stripe API Key missing for mode:', useSandbox ? 'Sandbox' : 'Production');
+        return res.status(500).json({ error: 'Payment configuration error' });
+    }
+
+    const db = getDb();
+
     try {
+        // Enforce global upgradesEnabled flag server-side for non-admins
+        if (!authUser.isAdmin && tierId !== 'personalise_package') {
+            const paymentsConfig = await db.collection('config').doc('payments').get();
+            if (paymentsConfig.exists && paymentsConfig.data()?.upgradesEnabled === false) {
+                return res.status(403).json({ error: 'Upgrades are currently paused.' });
+            }
+        }
+
+        const userSnap = await db.collection('users').doc(authUser.uid).get();
+        const userData = userSnap.exists ? userSnap.data() : {};
+
+        // Prevent duplicate permanent purchase
+        if (tierId === 'personalise_package' && userData?.unlockedPersonalisePackage) {
+            return res.status(409).json({ error: 'Personalise Package is already unlocked on your account.' });
+        }
+
+        const safeOrigin = resolveSafeOrigin(successUrl || cancelUrl, req);
+        const now = Date.now();
+
+        // Create purchase record server-side so clients cannot forge receipts
+        const purchaseRef = await db.collection('purchases').add({
+            userId: authUser.uid,
+            userEmail: (authUser.email || userData?.email || '').toLowerCase(),
+            userName: userData?.displayName || authUser.name || 'Unknown',
+            tier: tierId,
+            actualTierId: tierId,
+            amount: priceInfo.displayPrice,
+            amountPence: priceInfo.amount,
+            createdAt: now,
+            updatedAt: now,
+            status: 'started',
+            sandboxMode: useSandbox,
+        });
+
+        const stripe = new Stripe(apiKey);
         const session = await stripe.checkout.sessions.create({
             payment_method_types: ['card'],
+            customer_email: authUser.email || undefined,
             line_items: [
                 {
                     price_data: {
                         currency: 'gbp',
                         product_data: {
                             name: priceInfo.name,
-                            description: tierId === 'personalise_package' 
-                                ? 'Permanent access to premium avatar customization features' 
-                                : '30-day access to higher squad limits',
+                            description:
+                                tierId === 'personalise_package'
+                                    ? 'Permanent access to premium avatar customization features'
+                                    : '30-day access to higher squad limits',
                         },
                         unit_amount: priceInfo.amount,
                     },
@@ -52,17 +100,26 @@ export default async (req, res) => {
             ],
             mode: 'payment',
             metadata: {
-                userId,
+                userId: authUser.uid,
                 tierId,
-                purchaseId, // Include Firestore ID
+                purchaseId: purchaseRef.id,
             },
-            success_url: `${successUrl}?checkout_success=true&payment_intent={CHECKOUT_SESSION_ID}&redirect_status=succeeded`,
-            cancel_url: `${cancelUrl}?checkout_cancel=true&redirect_status=canceled`,
+            success_url: `${safeOrigin}/?checkout_success=true&payment_intent={CHECKOUT_SESSION_ID}&purchase_id=${purchaseRef.id}&redirect_status=succeeded`,
+            cancel_url: `${safeOrigin}/?checkout_cancel=true&purchase_id=${purchaseRef.id}&redirect_status=canceled`,
         });
 
-        res.json({ url: session.url, sessionId: session.id });
+        await Promise.all([
+            purchaseRef.update({ stripeSessionId: session.id }),
+            db.collection('users').doc(authUser.uid).update({ isPaymentPending: true }),
+        ]);
+
+        return res.status(200).json({
+            url: session.url,
+            sessionId: session.id,
+            purchaseId: purchaseRef.id,
+        });
     } catch (error) {
-        console.error('Stripe error:', error);
-        res.status(500).json({ error: 'Internal Server Error' });
+        console.error('Stripe checkout session error:', error);
+        return res.status(500).json({ error: 'Failed to create checkout session' });
     }
 };

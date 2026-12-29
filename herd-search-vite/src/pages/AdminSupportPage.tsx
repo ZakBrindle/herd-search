@@ -1,29 +1,23 @@
-import { useEffect, useState } from 'react';
 import SupportSystem from '../components/SupportSystem';
-import { getAuth } from 'firebase/auth';
+import { useAuth } from '../contexts/AuthContext';
 
 const AdminSupportPage = () => {
-    const auth = getAuth();
-    const [currentUser, setCurrentUser] = useState(auth.currentUser);
+    const { currentUser, userData, loading } = useAuth();
 
-    useEffect(() => {
-        const unsubscribe = auth.onAuthStateChanged(user => {
-            setCurrentUser(user);
-        });
-        return () => unsubscribe();
-    }, [auth]);
+    if (loading) {
+        return <div style={{ padding: '2rem', color: '#fff' }}>Loading session...</div>;
+    }
 
-    if (!currentUser) return <div style={{ padding: '2rem', color: '#fff' }}>Loading or Unauthorized...</div>;
-
-    // Optional: Add logic here to verify if user is actually admin/dev
-    // For now we assume the button to get here is hidden for non-admins
+    if (!currentUser || !userData?.isDev) {
+        return <div style={{ padding: '2rem', color: '#fff' }}>Unauthorized</div>;
+    }
 
     return (
         <SupportSystem
             currentUser={{
                 uid: currentUser.uid,
                 email: currentUser.email || undefined,
-                displayName: currentUser.displayName || undefined
+                displayName: currentUser.displayName || undefined,
             }}
             visible={true}
             isDev={true}

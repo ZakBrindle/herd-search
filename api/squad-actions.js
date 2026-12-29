@@ -1,0 +1,493 @@
+import { TIER_LIMITS, getDb, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+
+function isActiveSub(userData) {
+    if (!userData) return false;
+    if (userData.isDev) return true;
+    const tier = userData.tier || 'free';
+    if (tier === 'free' || tier === 'personalise_package') return false;
+    return typeof userData.subscriptionExpiry === 'number' && userData.subscriptionExpiry > Date.now();
+}
+
+function getEffectiveLimit(ownerData) {
+    if (!isActiveSub(ownerData)) return 0;
+    const tier = ownerData.tier || 'free';
+    return TIER_LIMITS[tier] ?? 0;
+}
+
+async function detachFromPreviousSquadTx(tx, db, uid, userData, newSquadId) {
+    const oldSquadId = userData?.squadId;
+    if (!oldSquadId || oldSquadId === newSquadId) return;
+
+    const oldSquadRef = db.collection('squads').doc(oldSquadId);
+    const oldSquadSnap = await tx.get(oldSquadRef);
+    if (!oldSquadSnap.exists) return;
+
+    const oldSquad = oldSquadSnap.data();
+    const remainingMembers = (oldSquad.members || []).filter((m) => m !== uid);
+
+    if (oldSquad.ownerId === uid) {
+        if (remainingMembers.length === 0) {
+            tx.delete(oldSquadRef);
+        } else {
+            // Transfer ownership to the next member instead of leaving a headless zombie squad
+            const nextOwner = remainingMembers[0];
+            tx.update(oldSquadRef, {
+                ownerId: nextOwner,
+                members: remainingMembers,
+            });
+            for (const memberUid of remainingMembers) {
+                tx.update(db.collection('users').doc(memberUid), {
+                    squadOwnerId: nextOwner,
+                });
+            }
+        }
+    } else {
+        tx.update(oldSquadRef, {
+            members: remainingMembers,
+        });
+    }
+}
+
+export default async (req, res) => {
+    if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        return res.status(405).json({ error: 'Method Not Allowed' });
+    }
+
+    let authUser;
+    try {
+        authUser = await verifyFirebaseAuth(req);
+    } catch (err) {
+        return res.status(err.statusCode || 401).json({ error: err.message });
+    }
+
+    const { action, ...payload } = req.body || {};
+    const db = getDb();
+    const admin = getFirebaseAdmin();
+    const FieldValue = admin.firestore.FieldValue;
+
+    try {
+        switch (action) {
+            case 'acceptFriendRequest': {
+                const { requestId } = payload;
+                if (!requestId) return res.status(400).json({ error: 'Missing requestId' });
+
+                const reqRef = db.collection('friendRequests').doc(requestId);
+                await db.runTransaction(async (tx) => {
+                    const reqSnap = await tx.get(reqRef);
+                    if (!reqSnap.exists) {
+                        const err = new Error('Friend request not found');
+                        err.statusCode = 404;
+                        throw err;
+                    }
+                    const reqData = reqSnap.data();
+                    if (reqData.to !== authUser.uid) {
+                        const err = new Error('Not authorized to accept this friend request');
+                        err.statusCode = 403;
+                        throw err;
+                    }
+
+                    const fromUid = reqData.from;
+                    tx.update(db.collection('users').doc(authUser.uid), {
+                        friends: FieldValue.arrayUnion(fromUid),
+                    });
+                    tx.update(db.collection('users').doc(fromUid), {
+                        friends: FieldValue.arrayUnion(authUser.uid),
+                    });
+                    tx.delete(reqRef);
+                });
+
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'removeFriend': {
+                const { friendUid } = payload;
+                if (!friendUid || friendUid === authUser.uid) {
+                    return res.status(400).json({ error: 'Invalid friendUid' });
+                }
+
+                const batch = db.batch();
+                batch.update(db.collection('users').doc(authUser.uid), {
+                    friends: FieldValue.arrayRemove(friendUid),
+                });
+                batch.update(db.collection('users').doc(friendUid), {
+                    friends: FieldValue.arrayRemove(authUser.uid),
+                });
+                await batch.commit();
+
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'acceptSquadInvite': {
+                const { inviteId, friendRequestId } = payload;
+                if (!inviteId) return res.status(400).json({ error: 'Missing inviteId' });
+
+                const invRef = db.collection('squadInvites').doc(inviteId);
+
+                await db.runTransaction(async (tx) => {
+                    const invSnap = await tx.get(invRef);
+                    if (!invSnap.exists) {
+                        const err = new Error('Squad invite not found');
+                        err.statusCode = 404;
+                        throw err;
+                    }
+                    const invData = invSnap.data();
+                    if (invData.to !== authUser.uid) {
+                        const err = new Error('Not authorized to accept this invite');
+                        err.statusCode = 403;
+                        throw err;
+                    }
+
+                    const targetSquadRef = db.collection('squads').doc(invData.squadId);
+                    const targetSquadSnap = await tx.get(targetSquadRef);
+                    if (!targetSquadSnap.exists) {
+                        tx.delete(invRef);
+                        const err = new Error('That squad no longer exists');
+                        err.statusCode = 404;
+                        throw err;
+                    }
+
+                    const targetSquad = targetSquadSnap.data();
+                    const ownerSnap = await tx.get(db.collection('users').doc(targetSquad.ownerId));
+                    const ownerData = ownerSnap.exists ? ownerSnap.data() : null;
+                    const limit = getEffectiveLimit(ownerData);
+                    const currentMembers = targetSquad.members || [];
+
+                    if (!currentMembers.includes(authUser.uid) && currentMembers.length >= limit + 1) {
+                        const err = new Error('This squad is already full for its current plan.');
+                        err.statusCode = 409;
+                        throw err;
+                    }
+
+                    const meRef = db.collection('users').doc(authUser.uid);
+                    const meSnap = await tx.get(meRef);
+                    const meData = meSnap.exists ? meSnap.data() : {};
+
+                    // Cleanly leave previous squad so user is never in two squads or leaves a zombie squad
+                    await detachFromPreviousSquadTx(tx, db, authUser.uid, meData, invData.squadId);
+
+                    // If linked friend request was also supplied, accept friendship atomically
+                    if (friendRequestId) {
+                        const frRef = db.collection('friendRequests').doc(friendRequestId);
+                        const frSnap = await tx.get(frRef);
+                        if (frSnap.exists && frSnap.data().to === authUser.uid) {
+                            const fromUid = frSnap.data().from;
+                            tx.update(meRef, { friends: FieldValue.arrayUnion(fromUid) });
+                            tx.update(db.collection('users').doc(fromUid), { friends: FieldValue.arrayUnion(authUser.uid) });
+                            tx.delete(frRef);
+                        }
+                    }
+
+                    tx.update(targetSquadRef, {
+                        members: FieldValue.arrayUnion(authUser.uid),
+                    });
+                    tx.update(meRef, {
+                        squadId: invData.squadId,
+                        squadOwnerId: targetSquad.ownerId,
+                    });
+                    tx.delete(invRef);
+
+                    const msgRef = targetSquadRef.collection('messages').doc();
+                    const firstName = (meData.displayName || authUser.name || 'Someone').split(' ')[0];
+                    tx.set(msgRef, {
+                        senderId: 'system',
+                        senderName: 'System',
+                        content: `${firstName} joined the squad! 🎉`,
+                        type: 'status_update',
+                        createdAt: Date.now(),
+                    });
+                });
+
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'acceptSquadJoinRequest': {
+                const { requestId } = payload;
+                if (!requestId) return res.status(400).json({ error: 'Missing requestId' });
+
+                const reqRef = db.collection('squadJoinRequests').doc(requestId);
+
+                await db.runTransaction(async (tx) => {
+                    const reqSnap = await tx.get(reqRef);
+                    if (!reqSnap.exists) {
+                        const err = new Error('Join request not found');
+                        err.statusCode = 404;
+                        throw err;
+                    }
+                    const reqData = reqSnap.data();
+                    if (reqData.to !== authUser.uid) {
+                        const err = new Error('Only the squad leader can accept this request');
+                        err.statusCode = 403;
+                        throw err;
+                    }
+
+                    const ownerRef = db.collection('users').doc(authUser.uid);
+                    const ownerSnap = await tx.get(ownerRef);
+                    const ownerData = ownerSnap.exists ? ownerSnap.data() : null;
+                    const squadId = reqData.squadId || ownerData?.squadId;
+
+                    if (!squadId) {
+                        const err = new Error('Squad not found');
+                        err.statusCode = 404;
+                        throw err;
+                    }
+
+                    const squadRef = db.collection('squads').doc(squadId);
+                    const squadSnap = await tx.get(squadRef);
+                    if (!squadSnap.exists || squadSnap.data().ownerId !== authUser.uid) {
+                        const err = new Error('You are not the owner of this squad');
+                        err.statusCode = 403;
+                        throw err;
+                    }
+
+                    const limit = getEffectiveLimit(ownerData);
+                    const currentMembers = squadSnap.data().members || [];
+                    const requesterUid = reqData.from;
+
+                    if (!currentMembers.includes(requesterUid) && currentMembers.length >= limit + 1) {
+                        const err = new Error('Your squad is full. Upgrade your plan to add more friends.');
+                        err.statusCode = 409;
+                        throw err;
+                    }
+
+                    const requesterRef = db.collection('users').doc(requesterUid);
+                    const requesterSnap = await tx.get(requesterRef);
+                    const requesterData = requesterSnap.exists ? requesterSnap.data() : {};
+
+                    await detachFromPreviousSquadTx(tx, db, requesterUid, requesterData, squadId);
+
+                    // Make mutual friends + join squad atomically
+                    tx.update(ownerRef, { friends: FieldValue.arrayUnion(requesterUid) });
+                    tx.update(requesterRef, {
+                        friends: FieldValue.arrayUnion(authUser.uid),
+                        squadId,
+                        squadOwnerId: authUser.uid,
+                    });
+                    tx.update(squadRef, {
+                        members: FieldValue.arrayUnion(requesterUid),
+                    });
+                    tx.delete(reqRef);
+
+                    const firstName = (requesterData.displayName || reqData.fromName || 'Someone').split(' ')[0];
+                    const msgRef = squadRef.collection('messages').doc();
+                    tx.set(msgRef, {
+                        senderId: 'system',
+                        senderName: 'System',
+                        content: `${firstName} joined the squad! 🎉`,
+                        type: 'status_update',
+                        createdAt: Date.now(),
+                    });
+                });
+
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'kickMember': {
+                const { targetUid } = payload;
+                if (!targetUid || targetUid === authUser.uid) {
+                    return res.status(400).json({ error: 'Invalid targetUid' });
+                }
+
+                await db.runTransaction(async (tx) => {
+                    const ownerSnap = await tx.get(db.collection('users').doc(authUser.uid));
+                    const squadId = ownerSnap.data()?.squadId;
+                    if (!squadId) {
+                        const err = new Error('No squad found');
+                        err.statusCode = 404;
+                        throw err;
+                    }
+
+                    const squadRef = db.collection('squads').doc(squadId);
+                    const squadSnap = await tx.get(squadRef);
+                    if (!squadSnap.exists || squadSnap.data().ownerId !== authUser.uid) {
+                        const err = new Error('Only the squad leader can kick members');
+                        err.statusCode = 403;
+                        throw err;
+                    }
+
+                    const targetRef = db.collection('users').doc(targetUid);
+                    const targetSnap = await tx.get(targetRef);
+                    const targetName = (targetSnap.data()?.displayName || 'A member').split(' ')[0];
+
+                    // Create a fresh solo squad for the kicked user so they are NEVER orphaned!
+                    const newSoloSquadRef = db.collection('squads').doc();
+                    tx.set(newSoloSquadRef, {
+                        ownerId: targetUid,
+                        members: [targetUid],
+                        pendingMembers: [],
+                        createdAt: Date.now(),
+                    });
+
+                    tx.update(squadRef, {
+                        members: FieldValue.arrayRemove(targetUid),
+                    });
+                    tx.update(targetRef, {
+                        squadId: newSoloSquadRef.id,
+                        squadOwnerId: targetUid,
+                    });
+
+                    const msgRef = squadRef.collection('messages').doc();
+                    tx.set(msgRef, {
+                        senderId: 'system',
+                        senderName: 'System',
+                        content: `${targetName} was removed from the squad.`,
+                        type: 'status_update',
+                        createdAt: Date.now(),
+                    });
+                });
+
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'leaveOrDisbandSquad': {
+                const { transferToUid } = payload;
+                await db.runTransaction(async (tx) => {
+                    const meRef = db.collection('users').doc(authUser.uid);
+                    const meSnap = await tx.get(meRef);
+                    const meData = meSnap.data() || {};
+                    const squadId = meData.squadId;
+                    if (!squadId) return;
+
+                    const squadRef = db.collection('squads').doc(squadId);
+                    const squadSnap = await tx.get(squadRef);
+                    if (!squadSnap.exists) return;
+
+                    const squadData = squadSnap.data();
+                    const members = squadData.members || [];
+                    const others = members.filter((m) => m !== authUser.uid);
+                    const myName = (meData.displayName || authUser.name || 'Someone').split(' ')[0];
+
+                    if (squadData.ownerId === authUser.uid) {
+                        if (transferToUid && others.includes(transferToUid)) {
+                            // Transfer leadership and move old owner to a fresh solo squad
+                            const newSoloRef = db.collection('squads').doc();
+                            tx.set(newSoloRef, {
+                                ownerId: authUser.uid,
+                                members: [authUser.uid],
+                                pendingMembers: [],
+                                createdAt: Date.now(),
+                            });
+                            tx.update(squadRef, {
+                                ownerId: transferToUid,
+                                members: others,
+                            });
+                            for (const memberUid of others) {
+                                tx.update(db.collection('users').doc(memberUid), {
+                                    squadOwnerId: transferToUid,
+                                });
+                            }
+                            tx.update(meRef, {
+                                squadId: newSoloRef.id,
+                                squadOwnerId: authUser.uid,
+                            });
+                            const msgRef = squadRef.collection('messages').doc();
+                            tx.set(msgRef, {
+                                senderId: 'system',
+                                senderName: 'System',
+                                content: `${myName} left the squad and transferred leadership.`,
+                                type: 'status_update',
+                                createdAt: Date.now(),
+                            });
+                        } else {
+                            // Disband: give every other member their own fresh solo squad, keep owner solo
+                            for (const memberUid of others) {
+                                const soloRef = db.collection('squads').doc();
+                                tx.set(soloRef, {
+                                    ownerId: memberUid,
+                                    members: [memberUid],
+                                    pendingMembers: [],
+                                    createdAt: Date.now(),
+                                });
+                                tx.update(db.collection('users').doc(memberUid), {
+                                    squadId: soloRef.id,
+                                    squadOwnerId: memberUid,
+                                });
+                            }
+                            tx.update(squadRef, {
+                                members: [authUser.uid],
+                                pendingMembers: [],
+                                activeVote: FieldValue.delete(),
+                            });
+                        }
+                    } else {
+                        // Regular member leaving -> move to fresh solo squad
+                        const newSoloRef = db.collection('squads').doc();
+                        tx.set(newSoloRef, {
+                            ownerId: authUser.uid,
+                            members: [authUser.uid],
+                            pendingMembers: [],
+                            createdAt: Date.now(),
+                        });
+                        tx.update(squadRef, {
+                            members: others,
+                        });
+                        tx.update(meRef, {
+                            squadId: newSoloRef.id,
+                            squadOwnerId: authUser.uid,
+                        });
+                        const msgRef = squadRef.collection('messages').doc();
+                        tx.set(msgRef, {
+                            senderId: 'system',
+                            senderName: 'System',
+                            content: `${myName} left the squad.`,
+                            type: 'status_update',
+                            createdAt: Date.now(),
+                        });
+                    }
+                });
+
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'deleteAccount': {
+                // Full self-service account deletion for GDPR & App Store / Play Store compliance
+                const meRef = db.collection('users').doc(authUser.uid);
+                const meSnap = await meRef.get();
+                const meData = meSnap.exists ? meSnap.data() : {};
+
+                // 1. Remove from current squad cleanly
+                if (meData?.squadId) {
+                    await db.runTransaction(async (tx) => {
+                        await detachFromPreviousSquadTx(tx, db, authUser.uid, meData, null);
+                    }).catch(() => {});
+                }
+
+                // 2. Remove from friends' lists
+                const friends = Array.isArray(meData?.friends) ? meData.friends : [];
+                if (friends.length > 0) {
+                    const batch = db.batch();
+                    friends.forEach((fUid) => {
+                        batch.update(db.collection('users').doc(fUid), {
+                            friends: FieldValue.arrayRemove(authUser.uid),
+                        });
+                    });
+                    await batch.commit().catch(() => {});
+                }
+
+                // 3. Delete dailyStats subcollection, user doc, and public profile
+                const dailyStatsSnap = await meRef.collection('dailyStats').get().catch(() => ({ docs: [] }));
+                if (dailyStatsSnap.docs.length > 0) {
+                    const statBatch = db.batch();
+                    dailyStatsSnap.docs.forEach((d) => statBatch.delete(d.ref));
+                    await statBatch.commit().catch(() => {});
+                }
+
+                await Promise.all([
+                    meRef.delete().catch(() => {}),
+                    db.collection('public').doc('user_profiles').collection('users').doc(authUser.uid).delete().catch(() => {}),
+                ]);
+
+                // 4. Delete Firebase Auth account
+                await admin.auth().deleteUser(authUser.uid);
+
+                return res.status(200).json({ deleted: true });
+            }
+
+            default:
+                return res.status(400).json({ error: `Unknown action: ${action}` });
+        }
+    } catch (error) {
+        console.error(`Squad action (${action}) error:`, error);
+        return res.status(error.statusCode || 500).json({ error: error.message || 'Action failed' });
+    }
+};

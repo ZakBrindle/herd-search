@@ -1,44 +1,60 @@
-import React from 'react';
-import { FaApple, FaAndroid, FaChevronLeft, FaShareSquare, FaEllipsisV } from 'react-icons/fa';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { FaApple, FaAndroid, FaShareSquare, FaEllipsisV, FaArrowLeft, FaBell } from 'react-icons/fa';
 
-const InstallInstructionsPage: React.FC = () => {
+export default function InstallInstructionsPage() {
+    const navigate = useNavigate();
+
     return (
-        <div className="page-container" style={{ padding: '20px', maxWidth: '600px', margin: '0 auto', color: 'var(--text-color)' }}>
-            <Link to="/about" className="back-link" style={{ display: 'flex', alignItems: 'center', marginBottom: '20px', color: 'var(--primary)', textDecoration: 'none' }}>
-                <FaChevronLeft style={{ marginRight: '8px' }} /> Back to About
-            </Link>
+        <div className="app-container" style={{ padding: '20px', color: 'var(--text-main)' }}>
+            <header style={{ marginBottom: '2rem', justifyContent: 'flex-start', gap: '1rem' }}>
+                <button
+                    type="button"
+                    aria-label="Go back"
+                    onClick={() => navigate(-1)}
+                    className="icon-button"
+                    style={{ width: '44px', height: '44px', border: 'none', cursor: 'pointer' }}
+                >
+                    <FaArrowLeft />
+                </button>
+                <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Install Herd Search</h1>
+            </header>
 
-            <h1 className="page-title" style={{ textAlign: 'center', marginBottom: '30px' }}>Install App</h1>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                <div className="card" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem', borderColor: 'rgba(3, 218, 198, 0.35)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--secondary)', fontWeight: 700 }}>
+                        <FaBell /> Why install to your Home Screen?
+                    </div>
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                        Installing gives you full-screen map navigation, faster offline festival map loading, and enables live push notifications on iPhone (iOS Safari requires Home Screen installation for notifications).
+                    </p>
+                </div>
 
-            <p style={{ textAlign: 'center', marginBottom: '40px', color: '#ccc' }}>
-                Install Herd Search to your home screen for the best experience, including full-screen map and easier access.
-            </p>
+                {/* iOS Section */}
+                <div className="card" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+                    <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '0 0 0.75rem', fontSize: '1.15rem', color: 'var(--text-main)' }}>
+                        <FaApple size={22} /> iOS (Safari)
+                    </h2>
+                    <ol style={{ paddingLeft: '20px', lineHeight: 1.8, color: 'var(--text-muted)', margin: 0 }}>
+                        <li>Open this site in <strong>Safari</strong> (if you opened it inside WhatsApp or Instagram, tap &ldquo;Open in Safari&rdquo; first).</li>
+                        <li>Tap the <strong>Share</strong> button <FaShareSquare style={{ verticalAlign: 'middle', color: 'var(--secondary)' }} /> at the bottom of the screen.</li>
+                        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+                        <li>Tap <strong>Add</strong> in the top-right corner, then open Herd Search from your Home Screen.</li>
+                    </ol>
+                </div>
 
-            <div className="install-section" style={{ marginBottom: '40px' }}>
-                <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', borderBottom: '1px solid #333', paddingBottom: '10px' }}>
-                    <FaApple style={{ fontSize: '1.5rem' }} /> iOS (iPhone/iPad)
-                </h2>
-                <ol style={{ lineHeight: '1.8', paddingLeft: '20px', marginTop: '15px' }}>
-                    <li>Tap the <strong>Share</strong> button <FaShareSquare style={{ verticalAlign: 'middle', margin: '0 4px' }} /> in Safari's toolbar.</li>
-                    <li>Scroll down the share sheet.</li>
-                    <li>Tap <strong>Add to Home Screen</strong>.</li>
-                    <li>Tap <strong>Add</strong> in the top right corner.</li>
-                </ol>
-            </div>
-
-            <div className="install-section">
-                <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', borderBottom: '1px solid #333', paddingBottom: '10px' }}>
-                    <FaAndroid style={{ fontSize: '1.5rem', color: '#3ddc84' }} /> Android (Chrome)
-                </h2>
-                <ol style={{ lineHeight: '1.8', paddingLeft: '20px', marginTop: '15px' }}>
-                    <li>Tap the <strong>Menu</strong> button <FaEllipsisV style={{ verticalAlign: 'middle', margin: '0 4px' }} /> (three dots) in Chrome.</li>
-                    <li>Tap <strong>Install App</strong> or <strong>Add to Home screen</strong>.</li>
-                    <li>Follow the on-screen prompts to install.</li>
-                </ol>
+                {/* Android Section */}
+                <div className="card" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+                    <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '0 0 0.75rem', fontSize: '1.15rem', color: '#3ddc84' }}>
+                        <FaAndroid size={22} /> Android (Chrome)
+                    </h2>
+                    <ol style={{ paddingLeft: '20px', lineHeight: 1.8, color: 'var(--text-muted)', margin: 0 }}>
+                        <li>Open this site in <strong>Chrome</strong>.</li>
+                        <li>Tap the menu button <FaEllipsisV style={{ verticalAlign: 'middle', color: 'var(--secondary)' }} /> in the top-right corner.</li>
+                        <li>Tap <strong>Add to Home screen</strong> or <strong>Install app</strong>.</li>
+                        <li>Follow the prompt to install Herd Search.</li>
+                    </ol>
+                </div>
             </div>
         </div>
     );
-};
-
-export default InstallInstructionsPage;
+}

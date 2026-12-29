@@ -9,16 +9,24 @@ import {
 } from 'react-icons/fa';
 import { getAvatarUrl } from './utils/userUtils';
 import {
-  GoogleAuthProvider, signInWithPopup
+  GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult
 } from "firebase/auth";
 import { useAuth, type UserData, type Tier, type Point } from './contexts/AuthContext';
 import SupportSystem from './components/SupportSystem';
 import {
-  doc, onSnapshot, setDoc, getDoc, updateDoc, arrayUnion, collection,
-  query, where, getDocs, addDoc, deleteDoc, type DocumentData, arrayRemove, limit, orderBy, writeBatch
+  doc, onSnapshot, setDoc, getDoc, updateDoc, collection,
+  query, where, getDocs, addDoc, deleteDoc, type DocumentData, limit, orderBy
 } from "firebase/firestore";
-import { auth, db, messaging } from './firebase';
-import { getToken, onMessage } from "firebase/messaging";
+import { auth, db, getMessagingSafe } from './firebase';
+import { onMessage } from "firebase/messaging";
+import { apiPost, sendPushNotification } from './utils/apiClient';
+import {
+  getPushEnvironment,
+  normalizeNotificationPrefs,
+  syncExistingPushToken,
+} from './utils/notifications';
+import NotificationPromptModal from './components/modals/NotificationPromptModal';
+import NotificationSettingsCard from './components/NotificationSettingsCard';
 
 // --- Type Definitions ---
 import LocationPicker from './components/LocationPicker';
@@ -868,21 +876,25 @@ export default function App() {
       const dateStr = getFestivalDate();
       const statsDocRef = doc(db, 'users', userData.uid, 'dailyStats', dateStr);
 
-      const batchUpdate: any = {
-        totalTimeActiveMs: increment(statsRef.current.totalTime)
-      };
-
+      const areasVisited: Record<string, ReturnType<typeof increment>> = {};
       Object.entries(statsRef.current.pendingAreas).forEach(([baseKey, val]) => {
         const safeKey = baseKey.replace(/\./g, '_');
-        batchUpdate[`areasVisited.${safeKey}`] = increment(val);
+        areasVisited[safeKey] = increment(val);
       });
 
+      const friendsProximity: Record<string, ReturnType<typeof increment>> = {};
       Object.entries(statsRef.current.pendingFriends).forEach(([uid, val]) => {
-        batchUpdate[`friendsProximity.${uid}`] = increment(val);
+        friendsProximity[uid] = increment(val);
       });
+
+      const nestedUpdate: Record<string, unknown> = {
+        totalTimeActiveMs: increment(statsRef.current.totalTime),
+      };
+      if (Object.keys(areasVisited).length > 0) nestedUpdate.areasVisited = areasVisited;
+      if (Object.keys(friendsProximity).length > 0) nestedUpdate.friendsProximity = friendsProximity;
 
       try {
-        await setDoc(statsDocRef, batchUpdate, { merge: true });
+        await setDoc(statsDocRef, nestedUpdate, { merge: true });
         statsRef.current.pendingAreas = {};
         statsRef.current.pendingFriends = {};
         statsRef.current.totalTime = 0;
@@ -894,14 +906,13 @@ export default function App() {
     return () => clearInterval(interval);
   }, [userData, gpsHasLocation, friendsData, areas]);
 
-  // 2. Check Availability
+  // 2. Check Availability (look back 6 days so Wednesday still captures Thursday-Sunday)
   useEffect(() => {
     if (!userData) return;
 
     const checkWrappeds = async () => {
       const daysToCheck = [];
-      for (let i = 1; i <= 4; i++) {
-        // Days: Yesterday, DayBefore...
+      for (let i = 1; i <= 6; i++) {
         const date = new Date(Date.now() - 6 * 60 * 60 * 1000 - i * 24 * 60 * 60 * 1000);
         daysToCheck.push(date.toISOString().split('T')[0]);
       }
@@ -960,15 +971,17 @@ export default function App() {
 
 
 
-  const clearPendingPayment = async () => {
-
+  const clearPendingPayment = async (purchaseIdOverride?: string | null) => {
     if (!currentUser) return;
+    const purchaseId = purchaseIdOverride ?? localStorage.getItem('pendingPurchaseId');
+    localStorage.removeItem('pendingPlan');
+    localStorage.removeItem('pendingPurchaseId');
+    localStorage.removeItem('pendingStripeSessionId');
+    localStorage.removeItem('parkedStripeParams');
     try {
-      await updateDoc(getUserDocRef(currentUser.uid), { isPaymentPending: false });
+      await apiPost('/api/clear-pending-payment', { purchaseId });
     } catch (e) {
-      console.error("Manual cancel failed (probably permissions). Forcing local reload.", e);
-      localStorage.removeItem('pendingPlan');
-      window.location.reload();
+      console.error("Failed to clear pending payment on server:", e);
     }
   };
 
@@ -1022,27 +1035,30 @@ export default function App() {
   const [partyhatCycleIndex, setPartyhatCycleIndex] = useState(0);
   const [trafficconeCycleIndex, setTrafficconeCycleIndex] = useState(0);
 
+  const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
+  const notificationPromptCheckedRef = useRef(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  // Only cycle Profile avatar preview skins when the Profile tab is active (stops app-wide re-render storm!)
   useEffect(() => {
-    let haloTimeoutId: any;
-    let partyhatTimeoutId: any;
-    let trafficconeTimeoutId: any;
+    if (activeTab !== 'profile') return;
+    let haloTimeoutId: ReturnType<typeof setTimeout>;
+    let partyhatTimeoutId: ReturnType<typeof setTimeout>;
+    let trafficconeTimeoutId: ReturnType<typeof setTimeout>;
 
     const runHaloCycle = () => {
       setHaloCycleIndex(prev => (prev + 1) % 4);
-      const delay = Math.random() * 2000 + 1000;
-      haloTimeoutId = setTimeout(runHaloCycle, delay);
+      haloTimeoutId = setTimeout(runHaloCycle, Math.random() * 2000 + 1000);
     };
 
     const runPartyhatCycle = () => {
       setPartyhatCycleIndex(prev => (prev + 1) % 4);
-      const delay = Math.random() * 2000 + 1000;
-      partyhatTimeoutId = setTimeout(runPartyhatCycle, delay);
+      partyhatTimeoutId = setTimeout(runPartyhatCycle, Math.random() * 2000 + 1000);
     };
 
     const runTrafficconeCycle = () => {
       setTrafficconeCycleIndex(prev => (prev + 1) % 4);
-      const delay = Math.random() * 2000 + 1000;
-      trafficconeTimeoutId = setTimeout(runTrafficconeCycle, delay);
+      trafficconeTimeoutId = setTimeout(runTrafficconeCycle, Math.random() * 2000 + 1000);
     };
 
     haloTimeoutId = setTimeout(runHaloCycle, Math.random() * 2000 + 1000);
@@ -1054,24 +1070,39 @@ export default function App() {
       clearTimeout(partyhatTimeoutId);
       clearTimeout(trafficconeTimeoutId);
     };
-  }, []);
+  }, [activeTab]);
 
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'success' | 'failed' | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Check for payment return from Stripe
+  // Check for payment return from Stripe & Deep Links
   // --- TASK A: TRAP PARAMS (Run ONCE on mount) ---
   useEffect(() => {
+    // Handle mobile redirect sign-in result if returning from Google redirect auth
+    getRedirectResult(auth).catch((err) => {
+      console.warn('Google redirect sign-in error:', err);
+    });
+
     const urlParams = new URLSearchParams(window.location.search);
     const paymentIntent = urlParams.get('payment_intent');
     const redirectStatus = urlParams.get('redirect_status');
     const checkoutSuccess = urlParams.get('checkout_success');
     const checkoutCancel = urlParams.get('checkout_cancel');
+    const purchaseIdParam = urlParams.get('purchase_id');
+    const tabParam = urlParams.get('tab');
+
+    if (tabParam && ['map', 'friends', 'profile', 'chat', 'whats-on', 'schedule'].includes(tabParam)) {
+      setActiveTab(tabParam as 'map' | 'friends' | 'profile' | 'chat' | 'whats-on' | 'schedule');
+      urlParams.delete('tab');
+    }
 
     if ((paymentIntent && redirectStatus) || checkoutSuccess === 'true' || checkoutCancel === 'true') {
-      console.log("Task A: TRAPPED Stripe Params from URL:", { paymentIntent, redirectStatus, checkoutSuccess, checkoutCancel });
+      if (purchaseIdParam) {
+        localStorage.setItem('pendingPurchaseId', purchaseIdParam);
+      }
       localStorage.setItem('parkedStripeParams', JSON.stringify({
         paymentIntent: paymentIntent || 'checkout_session',
+        purchaseId: purchaseIdParam || localStorage.getItem('pendingPurchaseId') || null,
         redirectStatus: checkoutCancel === 'true' ? 'cancelled' : (redirectStatus || 'succeeded'),
         timestamp: Date.now()
       }));
@@ -1081,84 +1112,65 @@ export default function App() {
       urlParams.delete('redirect_status');
       urlParams.delete('checkout_success');
       urlParams.delete('checkout_cancel');
-    } else {
-      console.log("Task A: No Stripe params in URL to trap.");
+      urlParams.delete('purchase_id');
     }
 
-    // --- QR Code Deep Link Trap ---
-    const addFriendParam = urlParams.get('addFriend');
+    // --- QR Code & Shareable Link Deep Link Trap ---
+    const addFriendParam = urlParams.get('addFriend') || urlParams.get('invite');
     const inviteSquadParam = urlParams.get('inviteSquad');
     const inviterParam = urlParams.get('inviter');
     let hasQrParams = false;
 
     if (addFriendParam) {
-      console.log("TRAPPED Add Friend Request:", addFriendParam);
       localStorage.setItem('parkedAddFriend', addFriendParam);
       urlParams.delete('addFriend');
+      urlParams.delete('invite');
       hasQrParams = true;
     }
 
     if (inviteSquadParam && inviterParam) {
-      console.log("TRAPPED Squad Invite:", { squadId: inviteSquadParam, inviter: inviterParam });
       localStorage.setItem('parkedInviteSquad', JSON.stringify({ squadId: inviteSquadParam, inviter: inviterParam }));
       urlParams.delete('inviteSquad');
       urlParams.delete('inviter');
       hasQrParams = true;
     }
 
-    if (paymentIntent || checkoutSuccess || hasQrParams) {
+    if (paymentIntent || checkoutSuccess || checkoutCancel || tabParam || hasQrParams) {
       const newUrl = window.location.pathname + (urlParams.toString() ? '?' + urlParams.toString() : '');
       window.history.replaceState(null, '', newUrl);
     }
-  }, []); // <--- EMPTY DEPENDENCY ARRAY IS CRITICAL
+  }, []);
 
   // --- TASK B: PROCESS PARAMS (Run when User is Ready) ---
   useEffect(() => {
-    if (!currentUser) return; // Wait for user
+    if (!currentUser) return;
 
-    console.log("Task B: User ready, checking for parked params...");
     const parked = localStorage.getItem('parkedStripeParams');
-
     if (parked) {
       try {
-        const { paymentIntent, redirectStatus, timestamp } = JSON.parse(parked);
+        const { purchaseId: parkedPurchaseId, redirectStatus, timestamp } = JSON.parse(parked);
 
-        // 60 minute expiry
         if (Date.now() - timestamp > 60 * 60 * 1000) {
-          console.warn("Task B: Parked params EXPIRED.");
           localStorage.removeItem('parkedStripeParams');
           return;
         }
 
-        console.log("Task B: PROCESSING Payment:", { paymentIntent, redirectStatus });
-
-        if (redirectStatus === 'succeeded' || redirectStatus === 'cancelled') {
+        if (redirectStatus === 'cancelled') {
+          const targetPurchaseId = parkedPurchaseId || localStorage.getItem('pendingPurchaseId');
+          setPaymentStatus('failed');
           setActiveModal('paymentResult');
-          setPaymentStatus('pending'); // Start with checking...
-
-          const purchaseId = localStorage.getItem('pendingPurchaseId');
-
-          if (redirectStatus === 'cancelled') {
-            setPaymentStatus('failed');
-            if (purchaseId) {
-              updateDoc(doc(db, "purchases", purchaseId), { status: 'failed', updatedAt: Date.now() }).catch(console.error);
-              updateDoc(getUserDocRef(currentUser.uid), { isPaymentPending: false }).catch(console.error);
-            }
-            localStorage.removeItem('pendingPlan');
-            localStorage.removeItem('pendingPurchaseId');
-            localStorage.removeItem('parkedStripeParams');
-          } else {
-            // Succeeded - Resolution is now handled by the separate useEffect below
-            console.log("Task B: Succeeded, waiting for resolution effect...");
-          }
+          clearPendingPayment(targetPurchaseId);
+        } else if (redirectStatus === 'succeeded') {
+          setActiveModal('paymentResult');
+          setPaymentStatus('pending');
         } else {
           setPaymentStatus('failed');
           setActiveModal('paymentResult');
-          localStorage.removeItem('parkedStripeParams');
+          clearPendingPayment();
         }
-
       } catch (e) {
         console.error("Task B Error parsing params:", e);
+        localStorage.removeItem('parkedStripeParams');
       }
     }
   }, [currentUser]);
@@ -1196,118 +1208,10 @@ export default function App() {
     processQrLinks();
   }, [currentUser, userData]); // Run when user is fully loaded
 
-  // --- Subscription Guard: Auto-verify active subs on login ---
+  // --- Subscription Guard: Read-only sync check ---
   useEffect(() => {
-    if (!currentUser || !userData || (Date.now() - lastSubVerify < 300000)) return; // Only verify once every 5 mins
-
-    const verifySubscription = async () => {
-      const handleAutoDisbandSquad = async () => {
-        if (userData.squadId && userData.squadOwnerId === userData.uid) {
-          console.log("Subscription Guard: User is squad leader. Removing other members due to subscription expiry...");
-          try {
-            const squadRef = doc(db, "squads", userData.squadId);
-            const snap = await getDoc(squadRef);
-            if (snap.exists()) {
-              const members = snap.data().members || [];
-              for (const memberUid of members) {
-                if (memberUid !== currentUser.uid) {
-                  await updateDoc(getUserDocRef(memberUid), { squadId: null, squadOwnerId: null });
-                }
-              }
-              await updateDoc(squadRef, {
-                members: [currentUser.uid],
-                pendingMembers: []
-              });
-            }
-            const invitesQ = query(collection(db, "squadInvites"), where("from", "==", currentUser.uid));
-            const invSnap = await getDocs(invitesQ);
-            for (const d of invSnap.docs) {
-              await deleteDoc(d.ref);
-            }
-          } catch (squadErr) {
-            console.error("Subscription Guard: Error clearing squad members on expiry:", squadErr);
-          }
-        }
-      };
-
-      try {
-        console.log("Subscription Guard: Verifying subscription status...");
-        setLastSubVerify(Date.now());
-
-        // Query the latest completed purchase for this user (By UID first)
-        let q = query(
-          collection(db, "purchases"),
-          where("userId", "==", currentUser.uid),
-          where("status", "==", "completed")
-        );
-
-        let snap = await getDocs(q);
-        let purchaseDocs = snap.docs.map(d => d.data()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-
-        // Fallback to Email if UID search fails
-        if (purchaseDocs.length === 0 && currentUser.email) {
-          console.log("Subscription Guard: No purchases found by UID, trying email fallback...");
-          q = query(
-            collection(db, "purchases"),
-            where("userEmail", "==", currentUser.email.toLowerCase()),
-            where("status", "==", "completed")
-          );
-          snap = await getDocs(q);
-          purchaseDocs = snap.docs.map(d => d.data()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        }
-
-        if (purchaseDocs.length > 0) {
-          const latestPurchase = purchaseDocs[0];
-          const purchaseDate = latestPurchase.createdAt;
-          const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
-
-          if (purchaseDate > thirtyDaysAgo) {
-            // This user HAS a valid recent purchase.
-            const hasActive = hasActiveSubscription(userData);
-            const correctExpiry = purchaseDate + (30 * 24 * 60 * 60 * 1000);
-
-            const lastOverrideTime = userData?.lastOverrideTime || 0;
-            if (purchaseDate > lastOverrideTime) {
-              // If tier doesn't match or expiry is significantly off (more than 1 min difference)
-              if (!hasActive || userData.tier !== latestPurchase.tier || Math.abs((userData.subscriptionExpiry || 0) - correctExpiry) > 60000) {
-                console.log("Subscription Guard: Active purchase found but user profile is outdated. Fixing...");
-                await updateDoc(getUserDocRef(currentUser.uid), {
-                  tier: latestPurchase.tier,
-                  subscriptionExpiry: correctExpiry,
-                  isPaymentPending: false
-                });
-              }
-            }
-          } else {
-            // Latest purchase is older than 30 days
-            const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-            if (userData.tier !== 'free' && (!userData.subscriptionExpiry || userData.subscriptionExpiry < Date.now()) && !userData.isDev && !isLocalhost) {
-              console.log("Subscription Guard: Subscription expired. Resetting to free.");
-              await handleAutoDisbandSquad();
-              await updateDoc(getUserDocRef(currentUser.uid), {
-                tier: 'free',
-                subscriptionExpiry: null
-              });
-            }
-          }
-        } else {
-          // No purchases found at all, and they are not free/dev
-          const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-          if (userData.tier !== 'free' && (!userData.subscriptionExpiry || userData.subscriptionExpiry < Date.now()) && !userData.isDev && !isLocalhost) {
-            console.log("Subscription Guard: No purchases found and not Dev. Resetting to free.");
-            await handleAutoDisbandSquad();
-            await updateDoc(getUserDocRef(currentUser.uid), {
-              tier: 'free',
-              subscriptionExpiry: null
-            });
-          }
-        }
-      } catch (e) {
-        console.error("Subscription Guard Error:", e);
-      }
-    };
-
-    verifySubscription();
+    if (!currentUser || !userData || (Date.now() - lastSubVerify < 300000)) return;
+    setLastSubVerify(Date.now());
   }, [currentUser?.uid, userData?.tier]);
 
   // --- Payment Pending UI Trigger ---
@@ -1318,139 +1222,89 @@ export default function App() {
     }
   }, [userData?.isPaymentPending, activeModal, paymentStatus]);
 
-  // --- Payment Resolution Logic ---
+  // --- Payment Resolution Logic (Server-verified only — zero client-side entitlement bypass!) ---
   useEffect(() => {
-    if (paymentStatus === 'pending') {
-      console.log("Payment Resolution: Starting check...");
-      const purchaseId = localStorage.getItem('pendingPurchaseId');
+    if (paymentStatus !== 'pending' || !currentUser) return;
 
-      if (!purchaseId) {
-        console.warn("Payment Resolution: No pendingPurchaseId found in localStorage.");
-        const timer = setTimeout(() => {
-          setPaymentStatus('failed');
-        }, 5000);
-        return () => clearTimeout(timer);
+    const purchaseId = localStorage.getItem('pendingPurchaseId');
+    let sessionId: string | null = null;
+    try {
+      const parked = localStorage.getItem('parkedStripeParams');
+      if (parked) {
+        const parsed = JSON.parse(parked);
+        sessionId = parsed.paymentIntent || null;
       }
+    } catch {
+      // ignore
+    }
+    if (!sessionId || sessionId === 'checkout_session') {
+      sessionId = localStorage.getItem('pendingStripeSessionId');
+    }
 
-      const unsub = onSnapshot(doc(db, "purchases", purchaseId), (snap) => {
-        if (snap.exists() && snap.data().status === 'completed') {
-          console.log("Payment Resolution: Purchase COMPLETED!");
+    if (!purchaseId && !sessionId) {
+      const timer = setTimeout(() => {
+        setPaymentStatus('failed');
+        clearPendingPayment(null);
+      }, 4000);
+      return () => clearTimeout(timer);
+    }
+
+    let resolved = false;
+    const unsub = purchaseId
+      ? onSnapshot(
+          doc(db, "purchases", purchaseId),
+          (snap) => {
+            if (snap.exists() && snap.data().status === 'completed') {
+              resolved = true;
+              setPaymentStatus('success');
+              localStorage.removeItem('pendingPlan');
+              localStorage.removeItem('pendingPurchaseId');
+              localStorage.removeItem('parkedStripeParams');
+              localStorage.removeItem('pendingStripeSessionId');
+            } else if (snap.exists() && snap.data().status === 'failed') {
+              resolved = true;
+              setPaymentStatus('failed');
+              clearPendingPayment(purchaseId);
+            }
+          },
+          (err) => console.warn("Purchase snapshot error:", err)
+        )
+      : () => {};
+
+    const verifyViaServer = async () => {
+      if (!sessionId) return;
+      try {
+        const result = await apiPost<{ verified?: boolean; status?: string }>('/api/verify-checkout-session', {
+          sessionId,
+          purchaseId,
+          sandboxMode: Boolean(userData?.isDev && localStorage.getItem('useSandboxStripe') === 'true'),
+        });
+        if (result.verified) {
+          resolved = true;
           setPaymentStatus('success');
           localStorage.removeItem('pendingPlan');
           localStorage.removeItem('pendingPurchaseId');
           localStorage.removeItem('parkedStripeParams');
           localStorage.removeItem('pendingStripeSessionId');
-        } else if (snap.exists() && snap.data().status === 'failed') {
-          console.log("Payment Resolution: Purchase FAILED in DB.");
-          setPaymentStatus('failed');
-          localStorage.removeItem('parkedStripeParams');
-          localStorage.removeItem('pendingStripeSessionId');
         }
-      });
+      } catch (err) {
+        console.error("Server payment verification failed:", err);
+      }
+    };
+    verifyViaServer();
 
-      // Secure Fallback: Call verify endpoint to fetch status from Stripe directly
-      const verifyFallback = async () => {
-        try {
-          let sessionId = null;
-          const parked = localStorage.getItem('parkedStripeParams');
-          if (parked) {
-            const parsed = JSON.parse(parked);
-            sessionId = parsed.paymentIntent;
-          }
-          if (!sessionId || sessionId === 'checkout_session') {
-            sessionId = localStorage.getItem('pendingStripeSessionId');
-          }
-          if (!sessionId) {
-            console.warn("Payment Resolution: No checkout session ID found for verification.");
-            return;
-          }
+    const timer = setTimeout(() => {
+      unsub();
+      if (!resolved) {
+        setPaymentStatus('failed');
+        clearPendingPayment(purchaseId);
+      }
+    }, 15000);
 
-          console.log("Payment Resolution: Calling fallback verification for session", sessionId);
-          const response = await fetch('/api/verify-checkout-session', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              sessionId: sessionId,
-              purchaseId,
-              userId: currentUser?.uid,
-              sandboxMode: localStorage.getItem('useSandboxStripe') === 'true'
-            })
-          });           const result = await response.json();
-          if (result.verified) {
-            console.log("Payment Resolution: Verified via fallback. Performing client-side Firestore updates...");
-            
-            // Client-side purchase update fallback
-            try {
-              const purchaseRef = doc(db, "purchases", purchaseId);
-              await updateDoc(purchaseRef, {
-                status: 'completed',
-                updatedAt: Date.now()
-              });
-            } catch (purchaseErr) {
-              console.warn("Payment Resolution: Purchase update client fallback failed (likely rules):", purchaseErr);
-            }
-
-            // Client-side user profile update fallback
-            try {
-              if (result.tierId === 'personalise_package') {
-                await updateDoc(getUserDocRef(currentUser!.uid), {
-                  unlockedPersonalisePackage: true,
-                  isPaymentPending: false
-                });
-              } else {
-                const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
-                const subscriptionEndDate = new Date(expiresAt).toISOString();
-                await updateDoc(getUserDocRef(currentUser!.uid), {
-                  tier: result.tierId,
-                  subscriptionExpiry: expiresAt,
-                  subscriptionEndDate: subscriptionEndDate,
-                  tier_level: result.tierId,
-                  tier_expires_at: expiresAt,
-                  isPaymentPending: false
-                });
-              }
-            } catch (userErr) {
-              console.warn("Payment Resolution: Full user update fallback failed. Retrying minimal allowed parameters...", userErr);
-              // Retry updating only the standard keys permitted in older Firestore rules
-              try {
-                if (result.tierId !== 'personalise_package') {
-                  await updateDoc(getUserDocRef(currentUser!.uid), {
-                    tier: result.tierId,
-                    subscriptionExpiry: Date.now() + 30 * 24 * 60 * 60 * 1000,
-                    isPaymentPending: false
-                  });
-                }
-              } catch (retryErr) {
-                console.error("Payment Resolution: Failed to update minimal user fields client-side:", retryErr);
-              }
-            }
-
-            localStorage.removeItem('pendingPlan');
-            localStorage.removeItem('pendingPurchaseId');
-            localStorage.removeItem('parkedStripeParams');
-            localStorage.removeItem('pendingStripeSessionId');
-          }
-        } catch (err) {
-          console.error("Payment Resolution: Fallback verification request failed", err);
-        }
-      };
-      verifyFallback();
-
-      const timer = setTimeout(() => {
-        unsub();
-        if (paymentStatus === 'pending') {
-          console.warn("Payment Resolution: Timeout reached.");
-          setPaymentStatus('failed');
-          localStorage.removeItem('parkedStripeParams');
-          localStorage.removeItem('pendingStripeSessionId');
-        }
-      }, 15000);
-
-      return () => {
-        unsub();
-        clearTimeout(timer);
-      };
-    }
+    return () => {
+      unsub();
+      clearTimeout(timer);
+    };
   }, [paymentStatus, currentUser]);
 
   // Status Expiry
@@ -1482,10 +1336,14 @@ export default function App() {
       async (pos) => {
         const { latitude, longitude } = pos.coords;
         const { north, south, east, west } = currentMapCalibration;
+        if (east === west || north === south) {
+          setIsUpdatingGps(false);
+          return;
+        }
 
         // Map (Lat, Lon) to (x, y) 0-1 range
-        let x = (longitude - west) / (east - west);
-        let y = (north - latitude) / (north - south);
+        const x = (longitude - west) / (east - west);
+        const y = (north - latitude) / (north - south);
 
         const newPoint = { x, y };
 
@@ -1545,7 +1403,11 @@ export default function App() {
           }
         };
 
-        if (err.code === 3) {
+        // Only disable GPS immediately on explicit permission denial (code === 1);
+        // tolerate up to 3 transient festival/tent drops (POSITION_UNAVAILABLE or TIMEOUT)
+        if (err.code === 1) {
+          await handleGpsFail();
+        } else {
           setGpsTimeoutCount((prevCount: number) => {
             const newCount = prevCount + 1;
             if (newCount >= 3) {
@@ -1554,8 +1416,6 @@ export default function App() {
             }
             return newCount;
           });
-        } else {
-          await handleGpsFail();
         }
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
@@ -1832,38 +1692,27 @@ export default function App() {
     if (!currentUser) return;
     setLoading(true);
     try {
-      const purchaseDoc = await addDoc(collection(db, "purchases"), {
-        userId: currentUser.uid,
-        userEmail: currentUser.email || 'Unknown',
-        userName: userData?.displayName || 'Unknown',
-        tier: 'personalise_package',
-        amount: '£3.99',
-        createdAt: Date.now(),
-        status: 'started'
-      });
-
-      localStorage.setItem('pendingPurchaseId', purchaseDoc.id);
-      localStorage.setItem('pendingType', 'personalise');
-
-      const res = await fetch('/api/create-checkout-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await apiPost<{ url?: string; sessionId?: string; purchaseId?: string }>(
+        '/api/create-checkout-session',
+        {
           tierId: 'personalise_package',
-          userId: currentUser.uid,
-          purchaseId: purchaseDoc.id,
-          successUrl: window.location.origin + '?checkout_success=true',
-          cancelUrl: window.location.origin + '?checkout_cancel=true',
-        })
-      });
+          sandboxMode: Boolean(userData?.isDev && localStorage.getItem('useSandboxStripe') === 'true'),
+          successUrl: window.location.origin,
+          cancelUrl: window.location.origin,
+        }
+      );
 
-      const data = await res.json();
       if (data.url) {
+        if (data.purchaseId) localStorage.setItem('pendingPurchaseId', data.purchaseId);
+        if (data.sessionId) localStorage.setItem('pendingStripeSessionId', data.sessionId);
+        localStorage.setItem('pendingType', 'personalise');
         window.location.href = data.url;
+      } else {
+        showAlert("Failed to initiate purchase. Please try again.");
       }
     } catch (error) {
       console.error("Purchase failed:", error);
-      showAlert("Failed to initiate purchase.");
+      showAlert(error instanceof Error ? error.message : "Failed to initiate purchase.");
     } finally {
       setLoading(false);
     }
@@ -1873,23 +1722,19 @@ export default function App() {
     if (!currentUser) return;
     setLoading(true);
     try {
-      const q = query(
-        collection(db, "purchases"),
-        where("userId", "==", currentUser.uid),
-        where("tier", "==", "personalise_package"),
-        where("status", "==", "completed")
+      const res = await apiPost<{ restored: boolean; restoredPersonalise?: boolean; message?: string }>(
+        '/api/restore-purchases',
+        {}
       );
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        await updateDoc(getUserDocRef(currentUser.uid), { unlockedPersonalisePackage: true });
+      if (res.restoredPersonalise) {
         showAlert("Successfully restored Personalise Package!");
         setShowPersonaliseModal(false);
       } else {
-        showAlert("No previous purchase found.");
+        showAlert(res.message || "No previous Personalise Package purchase found.");
       }
     } catch (err) {
       console.error("Restore failed:", err);
-      showAlert("Failed to restore purchase.");
+      showAlert(err instanceof Error ? err.message : "Failed to restore purchase.");
     } finally {
       setLoading(false);
     }
@@ -2178,7 +2023,7 @@ export default function App() {
       // Send to Chat
       const friendName = getDisplayNameByUid(friendUid);
       addDoc(collection(db, "squads", userData.squadId, "messages"), {
-        senderId: 'system',
+        senderId: userData.uid,
         senderName: 'Squad Info',
         senderPhotoURL: '',
         content: `${userData.displayName} invited ${friendName} to the squad!`,
@@ -2187,24 +2032,13 @@ export default function App() {
       }).catch(console.error);
 
       // --- Send Push Notification (Squad Invite) ---
-      try {
-        const friendSnap = await getDoc(getUserDocRef(friendUid));
-        if (friendSnap.exists()) {
-          const fData = friendSnap.data();
-          if (fData.fcmToken) {
-            fetch('/api/send-notification', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                tokens: [fData.fcmToken],
-                title: 'Squad Invite! 🤝',
-                body: `${userData.displayName?.split(' ')[0]} invited you to join their squad!`,
-                data: { type: 'squad_invite', squadId: userData.squadId }
-              })
-            }).catch(err => console.error("Notification API failed:", err));
-          }
-        }
-      } catch (e) { console.warn("Could not send squad invite notification:", e); }
+      sendPushNotification({
+        type: 'squad_invite',
+        recipientUids: [friendUid],
+        title: 'Squad Invite! 🤝',
+        body: `${(userData.displayName || 'A friend').split(' ')[0]} invited you to join their squad!`,
+        data: { squadId: userData.squadId, url: '/?tab=friends' },
+      });
 
 
     } catch (error) {
@@ -2270,6 +2104,19 @@ export default function App() {
         lastUpdate: Date.now(),
         staleNotificationSent: false
       });
+
+      // Notify squadmates when a friend checks in (respects each member's friendCheckIns preference server-side)
+      if (userData?.squadId) {
+        const firstName = (userData.displayName || 'A friend').split(' ')[0];
+        sendPushNotification({
+          type: 'friend_checkin',
+          squadId: userData.squadId,
+          title: `${firstName} checked in! 📍`,
+          body: `${firstName} is now at ${area.name}`,
+          data: { areaName: area.name, url: '/?tab=map' },
+        });
+      }
+
       setActiveModal(null);
       setSelectedAreaForCheckIn(null);
     } catch (error) {
@@ -2345,7 +2192,7 @@ export default function App() {
 
       // Send to Chat
       addDoc(collection(db, "squads", userData.squadId, "messages"), {
-        senderId: 'system',
+        senderId: userData.uid,
         senderName: 'Squad Vote',
         senderPhotoURL: '',
         content: `${userData.displayName} started a vote to go to ${area.name}! 🗳️`,
@@ -2354,28 +2201,14 @@ export default function App() {
         creatorId: userData.uid
       }).catch(console.error);
 
-      // --- Send Push Notifications ---
-      try {
-        const q = query(collection(db, 'users'), where('squadId', '==', userData.squadId));
-        const snap = await getDocs(q);
-        const tokens = snap.docs
-          .map(d => d.data())
-          .filter(u => u.uid !== userData.uid && u.fcmToken)
-          .map(u => u.fcmToken);
-
-        if (tokens.length > 0) {
-          fetch('/api/send-notification', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              tokens,
-              title: 'Squad Vote Started!',
-              body: `${userData.displayName?.split(' ')[0]} wants to go to ${area.name}. Vote now!`,
-              data: { type: 'vote_start', squadId: userData.squadId }
-            })
-          }).catch(err => console.error("Notification API failed:", err));
-        }
-      } catch (e) { console.warn("Could not send vote start notification:", e); }
+      // --- Send Push Notifications (Vote Started) ---
+      sendPushNotification({
+        type: 'squad_vote',
+        squadId: userData.squadId,
+        title: 'Squad Vote Started! 🗳️',
+        body: `${(userData.displayName || 'Someone').split(' ')[0]} wants to go to ${area.name}. Vote now!`,
+        data: { squadId: userData.squadId, url: '/?tab=chat' },
+      });
 
       setSelectedAreaForVote(null); // Reset selection
     } catch (e) {
@@ -2431,27 +2264,13 @@ export default function App() {
         }).catch(console.error);
 
         // --- Send Push Notifications (Vote Ended) ---
-        try {
-          const q = query(collection(db, 'users'), where('squadId', '==', userData.squadId));
-          const snap = await getDocs(q);
-          const tokens = snap.docs
-            .map(d => d.data())
-            .filter(u => u.uid !== userData.uid && u.fcmToken)
-            .map(u => u.fcmToken);
-
-          if (tokens.length > 0) {
-            fetch('/api/send-notification', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                tokens,
-                title: 'Squad Vote Result!',
-                body: resultString,
-                data: { type: 'vote_end', squadId: userData.squadId }
-              })
-            }).catch(err => console.error("Notification API failed:", err));
-          }
-        } catch (e) { console.warn("Could not send vote end notification:", e); }
+        sendPushNotification({
+          type: 'squad_vote',
+          squadId: userData.squadId,
+          title: 'Squad Vote Result! 🗳️',
+          body: resultString,
+          data: { squadId: userData.squadId, url: '/?tab=chat' },
+        });
       }
 
       await updateDoc(squadRef, updateData);
@@ -2509,27 +2328,13 @@ export default function App() {
       });
 
       // --- Send Push Notifications (Vote Ended) ---
-      try {
-        const q = query(collection(db, 'users'), where('squadId', '==', userData.squadId));
-        const snap = await getDocs(q);
-        const tokens = snap.docs
-          .map(d => d.data())
-          .filter(u => u.uid !== userData.uid && u.fcmToken)
-          .map(u => u.fcmToken);
-
-        if (tokens.length > 0) {
-          fetch('/api/send-notification', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              tokens,
-              title: 'Squad Vote Result!',
-              body: resultString,
-              data: { type: 'vote_end', squadId: userData.squadId }
-            })
-          }).catch(err => console.error("Notification API failed:", err));
-        }
-      } catch (e) { console.warn("Could not send vote end notification:", e); }
+      sendPushNotification({
+        type: 'squad_vote',
+        squadId: userData.squadId,
+        title: 'Squad Vote Result! 🗳️',
+        body: resultString,
+        data: { squadId: userData.squadId, url: '/?tab=chat' },
+      });
 
     } catch (e) {
       console.error("Error auto-ending vote:", e);
@@ -2549,7 +2354,7 @@ export default function App() {
       // Send to Chat as a notification
       if (userData.squadId) {
         addDoc(collection(db, "squads", userData.squadId, "messages"), {
-          senderId: 'system',
+          senderId: userData.uid,
           senderName: 'Herd Search',
           senderPhotoURL: '',
           content: `${userData.displayName} is searching for ${member.displayName}! 🏮`,
@@ -2559,24 +2364,13 @@ export default function App() {
       }
 
       // --- Send Push Notification (Searching For You) ---
-      try {
-        const targetSnap = await getDoc(getUserDocRef(member.uid));
-        if (targetSnap.exists()) {
-          const tData = targetSnap.data();
-          if (tData.fcmToken) {
-            fetch('/api/send-notification', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                tokens: [tData.fcmToken],
-                title: 'Someone is looking for you! 🏮',
-                body: `${userData.displayName?.split(' ')[0]} is searching for you on the map!`,
-                data: { type: 'searching_for_you', fromUid: userData.uid }
-              })
-            }).catch(err => console.error("Notification API failed:", err));
-          }
-        }
-      } catch (e) { console.warn("Could not send searching notification:", e); }
+      sendPushNotification({
+        type: 'friend_checkin',
+        recipientUids: [member.uid],
+        title: 'Someone is looking for you! 🏮',
+        body: `${(userData.displayName || 'A squadmate').split(' ')[0]} is searching for you on the map!`,
+        data: { fromUid: userData.uid, url: '/?tab=map' },
+      });
 
       //  showAlert(`Searching for ${member.displayName?.split(' ')[0]}! They've been notified.`);
       setSelectedMember(null);
@@ -2909,42 +2703,23 @@ export default function App() {
   const handleKickMemberConfirmed = async (member: UserData) => {
     if (!userData || !userData.squadId || !member.uid) return;
     try {
-      const batch = writeBatch(db);
-
-      // 1. Remove member from squad
-      batch.update(doc(db, "squads", userData.squadId), {
-        members: arrayRemove(member.uid)
-      });
-
-      // 2. Set kicked user's squadId to null
-      batch.update(getUserDocRef(member.uid), {
-        squadId: null
-      });
-
-      // 3. Send to Chat
-      const messageRef = doc(collection(db, "squads", userData.squadId, "messages"));
-      batch.set(messageRef, {
-        senderId: 'system',
-        senderName: 'Squad Info',
-        senderPhotoURL: '',
-        content: `${member.displayName} was removed from the squad.`,
-        type: 'status_update',
-        createdAt: Date.now()
-      });
-
-      await batch.commit();
+      await apiPost('/api/squad-actions', { action: 'kickMember', targetUid: member.uid });
       setSelectedMember(null);
+      setActiveModal(null);
+      showAlert(`${member.displayName || 'Member'} was removed from the squad.`);
     } catch (error) {
       console.error("Error kicking member:", error);
-      showAlert("Failed to kick member from squad.");
+      showAlert(error instanceof Error ? error.message : "Failed to kick member from squad.");
       setSelectedMember(null);
+      setActiveModal(null);
     }
   };
 
   const handleKickMember = (member: UserData) => {
     setSelectedMember(null);
+    setActiveModal(null);
     showConfirm(
-      `Are you sure you want to kick '${member.displayName}' from the squad ? `,
+      `Are you sure you want to kick '${member.displayName}' from the squad?`,
       () => handleKickMemberConfirmed(member)
     );
   };
@@ -2952,94 +2727,37 @@ export default function App() {
   const handleLeaveSquadConfirmed = async () => {
     if (!userData || !userData.squadId || !currentUser) return;
     try {
-      const batch = writeBatch(db);
-
-      // 1. Remove self from old squad members
-      batch.update(doc(db, "squads", userData.squadId), {
-        members: arrayRemove(currentUser.uid)
-      });
-
-      // 2. Send to Chat (in old squad)
-      const oldChatMessageRef = doc(collection(db, "squads", userData.squadId, "messages"));
-      batch.set(oldChatMessageRef, {
-        senderId: 'system',
-        senderName: 'Squad Info',
-        senderPhotoURL: '',
-        content: `${userData.displayName} left the squad.`,
-        type: 'status_update',
-        createdAt: Date.now()
-      });
-
-      // 3. Pre-create new squad doc ref
-      const newSquadRef = doc(collection(db, "squads"));
-      batch.set(newSquadRef, {
-        ownerId: currentUser.uid,
-        members: [currentUser.uid],
-        pendingMembers: [],
-        createdAt: Date.now(),
-      });
-
-      // 4. Update current user doc with new squad info
-      batch.update(doc(db, "users", currentUser.uid), {
-        squadId: newSquadRef.id,
-        squadOwnerId: currentUser.uid,
-      });
-
-      await batch.commit();
+      await apiPost('/api/squad-actions', { action: 'leaveOrDisbandSquad' });
       setSelectedMember(null);
+      setActiveModal(null);
+      showAlert("You left the squad.");
     } catch (error) {
       console.error("Error leaving squad:", error);
-      showAlert("Failed to leave squad.");
+      showAlert(error instanceof Error ? error.message : "Failed to leave squad.");
       setSelectedMember(null);
+      setActiveModal(null);
     }
   };
 
   const handleLeaveSquad = () => {
     setSelectedMember(null);
+    setActiveModal(null);
     showConfirm(
-      "Are you sure you want to leave the squad?",
+      userData?.squadOwnerId === userData?.uid
+        ? "Disband your squad? All members will move to their own solo squads."
+        : "Are you sure you want to leave the squad?",
       handleLeaveSquadConfirmed
     );
   };
 
   const handleAcceptSquadInvite = async (invite: DocumentData) => {
     try {
-      const batch = writeBatch(db);
-
-      // Leave old squad if in one
-      if (userData?.squadId) {
-        batch.update(doc(db, "squads", userData.squadId), {
-          members: arrayRemove(currentUser!.uid)
-        });
-      }
-
-      batch.update(doc(db, "squads", invite.squadId), {
-        members: arrayUnion(currentUser!.uid)
-      });
-      batch.update(doc(db, "users", currentUser!.uid), {
-        squadId: invite.squadId,
-        squadOwnerId: invite.from
-      });
-      batch.update(doc(db, "squadInvites", invite.id), {
-        status: "accepted"
-      });
-
-      // Send to Chat
-      const messageRef = doc(collection(db, "squads", invite.squadId, "messages"));
-      batch.set(messageRef, {
-        senderId: 'system',
-        senderName: 'Squad Info',
-        senderPhotoURL: '',
-        content: `${userData?.displayName} joined the squad! 🥳`,
-        type: 'status_update',
-        createdAt: Date.now()
-      });
-
-      await batch.commit();
+      await apiPost('/api/squad-actions', { action: 'acceptSquadInvite', inviteId: invite.id });
       setActiveModal(null);
+      showAlert("Joined the squad!");
     } catch (error) {
       console.error("Error accepting squad invite:", error);
-      showAlert("Could not accept squad invite.");
+      showAlert(error instanceof Error ? error.message : "Could not accept squad invite.");
     }
   };
 
@@ -3239,37 +2957,53 @@ export default function App() {
     */
   }, [friendsData, userData, currentUser]);
 
-  // --- Notifications ---
+  // --- Web Push Notifications (iOS Safari Home Screen + Chrome PWA safe) ---
+  useEffect(() => {
+    if (!currentUser?.uid || !userData) return;
+
+    // 1. Silently sync token if permission is already granted
+    syncExistingPushToken(currentUser.uid, userData.notificationPrefs);
+
+    // 2. Pop up the enable-notifications modal on every new session until enabled
+    //    (unless the user explicitly disabled master notifications in Settings)
+    if (!notificationPromptCheckedRef.current) {
+      notificationPromptCheckedRef.current = true;
+      const prefs = normalizeNotificationPrefs(userData.notificationPrefs);
+      const env = getPushEnvironment();
+      const shouldPrompt =
+        prefs.enabled &&
+        (env.requiresHomeScreenInstall || (env.isSupported && env.permission === 'default'));
+
+      if (shouldPrompt) {
+        const timer = setTimeout(() => {
+          setShowNotificationPrompt(true);
+        }, 1800);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [currentUser?.uid, userData?.notificationPrefs]);
+
+  // Foreground FCM Listener (safe on unsupported browsers)
   useEffect(() => {
     if (!currentUser) return;
+    let unsub: (() => void) | null = null;
+    let cancelled = false;
 
-    // Request Permission & Get Token
-    const requestPermission = async () => {
-      try {
-        const permission = await Notification.requestPermission();
-        if (permission === 'granted') {
-          // Note: In production you often need a VAPID key: getToken(messaging, { vapidKey: 'YOUR_KEY' });
-          const currentToken = await getToken(messaging, { vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY });
-          if (currentToken) {
-            await updateDoc(getUserDocRef(currentUser.uid), {
-              fcmToken: currentToken
-            });
-          }
+    getMessagingSafe().then((msgInstance) => {
+      if (!msgInstance || cancelled) return;
+      unsub = onMessage(msgInstance, (payload) => {
+        const title = payload.notification?.title || payload.data?.title;
+        const body = payload.notification?.body || payload.data?.body;
+        if (title || body) {
+          showAlert(`${title ? title + ': ' : ''}${body || ''}`);
         }
-      } catch (err) {
-        console.log('An error occurred while retrieving token. ', err);
-      }
-    };
-    requestPermission();
-
-    // Foreground Message Listener
-    const unsubscribe = onMessage(messaging, (payload) => {
-      if (payload.notification) {
-        showAlert(`${payload.notification.title}: ${payload.notification.body}`);
-      }
+      });
     });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      if (unsub) unsub();
+    };
   }, [currentUser]);
 
   // Listen to Squad Data for activeVote
@@ -3488,7 +3222,7 @@ export default function App() {
         const friendName = getDisplayNameByUid(friendUid);
         if (userData.squadId) {
           addDoc(collection(db, "squads", userData.squadId, "messages"), {
-            senderId: 'system',
+            senderId: userData.uid,
             senderName: 'Squad Info',
             senderPhotoURL: '',
             content: `${userData.displayName} invited ${friendName} to the squad!`,
@@ -3497,21 +3231,13 @@ export default function App() {
           }).catch(console.error);
         }
 
-        try {
-          const friendSnap = await getDoc(getUserDocRef(friendUid));
-          if (friendSnap.exists() && friendSnap.data().fcmToken) {
-            fetch('/api/send-notification', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                tokens: [friendSnap.data().fcmToken],
-                title: 'Friend & Squad Request! 👥🛡️',
-                body: `${userData.displayName?.split(' ')[0]} sent you a friend request and invited you to join their squad!`,
-                data: { type: 'friend_and_squad_request', fromUid: userData.uid }
-              })
-            }).catch(err => console.error("Notification API failed:", err));
-          }
-        } catch (e) { console.warn("Could not send notification:", e); }
+        sendPushNotification({
+          type: 'friend_request',
+          recipientUids: [friendUid],
+          title: 'Friend & Squad Request! 👥🛡️',
+          body: `${(userData.displayName || 'Someone').split(' ')[0]} sent you a friend request and invited you to join their squad!`,
+          data: { fromUid: userData.uid, url: '/?tab=friends' },
+        });
 
         showAlert("Friend Request + Squad Invite sent!");
         setFriendEmail('');
@@ -3528,24 +3254,13 @@ export default function App() {
       });
 
       // --- Send Push Notification (Friend Request) ---
-      try {
-        const friendSnap = await getDoc(getUserDocRef(friendUid));
-        if (friendSnap.exists()) {
-          const fData = friendSnap.data();
-          if (fData.fcmToken) {
-            fetch('/api/send-notification', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                tokens: [fData.fcmToken],
-                title: 'New Friend Request! 👥',
-                body: `${userData.displayName?.split(' ')[0]} sent you a friend request!`,
-                data: { type: 'friend_request', fromUid: userData.uid }
-              })
-            }).catch(err => console.error("Notification API failed:", err));
-          }
-        }
-      } catch (e) { console.warn("Could not send friend request notification:", e); }
+      sendPushNotification({
+        type: 'friend_request',
+        recipientUids: [friendUid],
+        title: 'New Friend Request! 👥',
+        body: `${(userData.displayName || 'Someone').split(' ')[0]} sent you a friend request!`,
+        data: { fromUid: userData.uid, url: '/?tab=friends' },
+      });
 
       showAlert("Friend request sent!");
       setFriendEmail('');
@@ -3559,65 +3274,35 @@ export default function App() {
   const handleAcceptFriendRequest = async (request: DocumentData) => {
     if (!currentUser) return;
     try {
-      const batch = writeBatch(db);
-      // 1. Add them to MY friends list (I have permission to edit my own doc)
-      batch.update(getUserDocRef(currentUser.uid), { friends: arrayUnion(request.from) });
-
-      // 2. Try to add ME to THEIR friends list (Mutual add)
-      batch.update(getUserDocRef(request.from), { friends: arrayUnion(currentUser.uid) });
-
-      // 3. Delete the request
-      batch.delete(doc(db, "friendRequests", request.id));
-
-      await batch.commit();
+      await apiPost('/api/squad-actions', { action: 'acceptFriendRequest', requestId: request.id });
       showAlert("Friend Request Accepted!");
     } catch (e) {
       console.error(e);
-      showAlert("Error accepting friend request. Please try again.");
+      showAlert(e instanceof Error ? e.message : "Error accepting friend request. Please try again.");
     }
   };
 
   const handleAcceptLinkedRequest = async (friendReq: DocumentData, squadInvite?: DocumentData) => {
     if (!currentUser) return;
     try {
-      const batch = writeBatch(db);
-
-      // 1. Mutual Friend add
-      batch.update(getUserDocRef(currentUser.uid), { friends: arrayUnion(friendReq.from) });
-      batch.update(getUserDocRef(friendReq.from), { friends: arrayUnion(currentUser.uid) });
-      batch.delete(doc(db, "friendRequests", friendReq.id));
-
-      // 2. Squad add
       const targetInvite = squadInvite || incomingSquadInvites.find(inv => inv.id === friendReq.linkedSquadInviteId || (inv.from === friendReq.from && inv.linkedFriendRequestId === friendReq.id));
-
-      if (targetInvite && targetInvite.squadId) {
-        batch.update(doc(db, "squads", targetInvite.squadId), {
-          members: arrayUnion(currentUser.uid)
+      if (targetInvite) {
+        await apiPost('/api/squad-actions', {
+          action: 'acceptSquadInvite',
+          inviteId: targetInvite.id,
+          friendRequestId: friendReq.id,
         });
-        batch.update(getUserDocRef(currentUser.uid), {
-          squadId: targetInvite.squadId,
-          squadOwnerId: targetInvite.from
+        showAlert("Accepted Friend Request & Squad Invite!");
+      } else {
+        await apiPost('/api/squad-actions', {
+          action: 'acceptFriendRequest',
+          requestId: friendReq.id,
         });
-        batch.update(doc(db, "squadInvites", targetInvite.id), {
-          status: "accepted"
-        });
-
-        const messageRef = doc(collection(db, "squads", targetInvite.squadId, "messages"));
-        batch.set(messageRef, {
-          senderId: 'system',
-          senderName: 'Squad Info',
-          senderPhotoURL: '',
-          content: `${userData?.displayName || 'Someone'} joined the squad! 🥳`,
-          type: 'status_update',
-          createdAt: Date.now()
-        });
+        showAlert("Accepted Friend Request!");
       }
-
-      await batch.commit();
-      showAlert("Accepted Friend Request & Squad Invite!");
     } catch (e) {
       console.error(e);
-      showAlert("Error accepting request.");
+      showAlert(e instanceof Error ? e.message : "Error accepting request.");
     }
   };
 
@@ -3661,7 +3346,7 @@ export default function App() {
         await deleteDoc(doc(db, "squadInvites", item.id)).catch(console.error);
         await deleteDoc(doc(db, "friendRequests", item.linkedFriendRequestId)).catch(console.error);
       } else if (outgoingFriendRequests.some(r => r.id === item.id)) {
-        await updateDoc(doc(db, "friendRequests", item.id), { status: "declined", updatedAt: Date.now() });
+        await deleteDoc(doc(db, "friendRequests", item.id));
       } else {
         await deleteDoc(doc(db, "squadInvites", item.id));
       }
@@ -3706,6 +3391,7 @@ export default function App() {
 
       await addDoc(collection(db, "squadJoinRequests"), {
         from: currentUser.uid,
+        fromName: userData.displayName || 'Someone',
         to: leaderUid,
         squadId: squadId,
         status: 'pending',
@@ -3716,21 +3402,13 @@ export default function App() {
       showAlert("Squad join request sent to leader!");
 
       // Notification to leader
-      try {
-        const leaderSnap = await getDoc(getUserDocRef(leaderUid));
-        if (leaderSnap.exists() && leaderSnap.data().fcmToken) {
-          fetch('/api/send-notification', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              tokens: [leaderSnap.data().fcmToken],
-              title: 'New Squad Request! 🛡️',
-              body: `${userData.displayName?.split(' ')[0]} wants to join your squad.`,
-              data: { type: 'squad_request', fromUid: userData.uid }
-            })
-          });
-        }
-      } catch (e) { console.warn(e); }
+      sendPushNotification({
+        type: 'squad_request',
+        recipientUids: [leaderUid],
+        title: 'New Squad Request! 🛡️',
+        body: `${(userData.displayName || 'Someone').split(' ')[0]} wants to join your squad.`,
+        data: { fromUid: userData.uid, url: '/?tab=friends' },
+      });
 
     } catch (e) {
       console.error(e);
@@ -3741,53 +3419,11 @@ export default function App() {
   const handleAcceptSquadJoinRequest = async (request: DocumentData) => {
     if (!userData || !userData.squadId) return;
     try {
-      // 1. Check squad limit
-      const tier = hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free';
-      const limit = TIER_LIMITS[tier];
-      const squadRef = doc(db, 'squads', userData.squadId);
-      const squadSnap = await getDoc(squadRef);
-      if (!squadSnap.exists()) return;
-
-      const members = squadSnap.data().members || [];
-      if (members.length >= limit + 1) {
-        showAlert("Your squad is full! Upgrade to add more people.");
-        return;
-      }
-
-      const batch = writeBatch(db);
-
-      // 2. Accept - Add to squad, update user squad, update join request
-      batch.update(squadRef, { members: arrayUnion(request.from) });
-      batch.update(getUserDocRef(request.from), {
-        squadId: userData.squadId,
-        squadOwnerId: userData.uid
-      });
-      batch.update(doc(db, "squadJoinRequests", request.id), {
-        status: 'accepted',
-        updatedAt: Date.now()
-      });
-
-      // 3. Send to Chat
-      const messageRef = doc(collection(db, "squads", userData.squadId, "messages"));
-      batch.set(messageRef, {
-        senderId: 'system',
-        senderName: 'Squad Info',
-        senderPhotoURL: '',
-        content: `${request.fromName || 'Someone'} joined the squad! 🛡️`,
-        type: 'status_update',
-        createdAt: Date.now()
-      });
-
-      await batch.commit();
-
-      // 4. Optional: Add as friends too (mutual) - separate non-atomic calls because of security rules diff limits
-      await updateDoc(getUserDocRef(userData.uid), { friends: arrayUnion(request.from) }).catch(console.error);
-      await updateDoc(getUserDocRef(request.from), { friends: arrayUnion(userData.uid) }).catch(console.error);
-
+      await apiPost('/api/squad-actions', { action: 'acceptSquadJoinRequest', requestId: request.id });
       showAlert("Request accepted! They are now in your squad.");
     } catch (e) {
       console.error(e);
-      showAlert("Error accepting request.");
+      showAlert(e instanceof Error ? e.message : "Error accepting request.");
     }
   };
 
@@ -3908,29 +3544,35 @@ export default function App() {
               </div>
             </div>
 
-            {/* Swipe Indicator 1 pointing right */}
-            <div
+            {/* Swipe Indicator 1 — fixed direction & accessible button */}
+            <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 scrollToSlide(1);
               }}
               style={{
                 marginTop: '1rem',
-                padding: '10px',
-                fontSize: '1.3rem',
-                color: 'var(--primary)',
-                animation: 'bounceRight 2s infinite',
-                display: 'flex',
-                flexDirection: 'column',
+                padding: '10px 18px',
+                minHeight: '44px',
+                background: 'rgba(255,255,255,0.05)',
+                border: '1px solid rgba(255,255,255,0.1)',
+                borderRadius: '999px',
+                fontSize: '0.8rem',
+                color: 'var(--secondary)',
+                display: 'inline-flex',
                 alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
                 cursor: 'pointer',
                 zIndex: 100,
-                width: '100%'
+                fontWeight: 700,
+                letterSpacing: '0.8px',
               }}
             >
-              <FaChevronRight />
-              <span style={{ fontSize: '0.75rem', display: 'block', textAlign: 'center', marginTop: '6px', fontWeight: '700', letterSpacing: '1px', color: 'var(--secondary)' }}>SWIPE RIGHT FOR FEATURES</span>
-            </div>
+              <span>SWIPE LEFT OR TAP FOR FEATURES</span>
+              <FaChevronRight color="var(--primary)" />
+            </button>
           </div>
 
           {/* Page 2: Features Section */}
@@ -4036,12 +3678,16 @@ export default function App() {
                 textAlign: 'center',
                 fontSize: '2rem',
                 fontWeight: '800',
-                background: 'linear-gradient(45deg, var(--primary), var(--secondary))',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
-                textShadow: '0 0 20px rgba(187,134,252,0.1)'
               }}>
-                Our Backstory 🐑
+                <span style={{
+                  background: 'linear-gradient(45deg, var(--primary), var(--secondary))',
+                  WebkitBackgroundClip: 'text',
+                  backgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                }}>
+                  Our Backstory
+                </span>{' '}
+                <span aria-hidden="true">🐑</span>
               </h3>
               <div className="card hide-scrollbar" style={{
                 flexDirection: 'column',
@@ -4054,7 +3700,7 @@ export default function App() {
                 textAlign: 'left'
               }}>
                 <p style={{ fontSize: '1rem', lineHeight: '1.8', color: '#e0e0e0', margin: 0 }}>
-                  I've been attending <strong style={{ color: '#ff79c6', textShadow: '0 0 10px rgba(255,121,198,0.2)' }}>Beat-Herder</strong> for almost 10 years and it's one of my favorite places on earth. The vibe, the music, the people—it's pure magic. ✨
+                  I&apos;ve been attending <strong style={{ color: '#ff79c6', textShadow: '0 0 10px rgba(255,121,198,0.2)' }}>Beat-Herder</strong> for almost 10 years and it&apos;s one of my favourite places on earth. The vibe, the music, the people—it&apos;s pure magic. ✨
                   <br /><br />
                   But there was always one thing missing: the ability to head off on a <span style={{ color: '#ffb86c', fontWeight: 'bold' }}>solo quest 🎒</span> to explore a new stage, grab a cold drink, or get a quick snack, without completely losing track of your buddies!
                   <br /><br />
@@ -4116,9 +3762,27 @@ export default function App() {
           zIndex: 200,
           pointerEvents: 'auto'
         }}>
-          {/* Google Sign-in Button */}
+          {/* Google Sign-in Button (with redirect fallback for iOS PWA / popup blockers) */}
           <button
-            onClick={() => signInWithPopup(auth, new GoogleAuthProvider())}
+            type="button"
+            disabled={authSubmitting}
+            onClick={async () => {
+              if (authSubmitting) return;
+              setAuthSubmitting(true);
+              const provider = new GoogleAuthProvider();
+              try {
+                await signInWithPopup(auth, provider);
+              } catch (err: unknown) {
+                const code = (err as { code?: string })?.code || '';
+                if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+                  await signInWithRedirect(auth, provider).catch(() => {});
+                } else if (code !== 'auth/cancelled-popup-request' && code !== 'auth/popup-closed-by-user') {
+                  showAlert('Sign-in failed. Please check your connection and try again.');
+                }
+              } finally {
+                setAuthSubmitting(false);
+              }
+            }}
             className="btn primary-btn"
             style={{
               background: 'white',
@@ -4128,29 +3792,30 @@ export default function App() {
               alignItems: 'center',
               justifyContent: 'center',
               gap: '1rem',
-              fontSize: '1.1rem',
+              fontSize: '1.05rem',
               padding: '14px 28px',
+              minHeight: '48px',
               borderRadius: '50px',
               boxShadow: '0 4px 20px rgba(255,255,255,0.15)',
-              marginBottom: '20px',
+              marginBottom: '12px',
               fontWeight: 'bold',
               width: '100%',
               maxWidth: '320px',
-              cursor: 'pointer',
+              cursor: authSubmitting ? 'not-allowed' : 'pointer',
+              opacity: authSubmitting ? 0.75 : 1,
               transition: 'transform 0.2s ease, box-shadow 0.2s ease'
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'scale(1.02)';
-              e.currentTarget.style.boxShadow = '0 6px 25px rgba(255,255,255,0.25)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'scale(1)';
-              e.currentTarget.style.boxShadow = '0 4px 20px rgba(255,255,255,0.15)';
             }}
           >
             <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" width="20" />
-            Sign in with Google
+            {authSubmitting ? 'Signing in...' : 'Sign in with Google'}
           </button>
+
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '14px', textAlign: 'center' }}>
+            By signing in, you agree to our{' '}
+            <Link to="/terms" style={{ color: 'var(--secondary)', textDecoration: 'underline' }}>Terms</Link>
+            {' & '}
+            <Link to="/privacypolicy" style={{ color: 'var(--secondary)', textDecoration: 'underline' }}>Privacy Policy</Link>
+          </div>
 
           {/* Page Dots Indicator */}
           <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', alignItems: 'center' }}>
@@ -4418,8 +4083,73 @@ export default function App() {
 
           {/* Map */}
           <div className="map-container">
+            {/* 1-Tap Festival Safety Layer Toggles (Water & Med Tent directly on Map!) */}
+            <div style={{
+              position: 'absolute',
+              top: '12px',
+              left: '12px',
+              zIndex: 15,
+              display: 'flex',
+              gap: '8px',
+            }}>
+              <button
+                type="button"
+                aria-label="Toggle Water Taps overlay"
+                aria-pressed={Boolean(waterMapExpiry)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setWaterMapExpiry(prev => (prev ? null : Date.now() + 5 * 60 * 1000));
+                }}
+                style={{
+                  minHeight: '38px',
+                  padding: '6px 12px',
+                  borderRadius: '999px',
+                  border: waterMapExpiry ? '1px solid #00d2ff' : '1px solid rgba(255,255,255,0.2)',
+                  background: waterMapExpiry ? 'rgba(0, 210, 255, 0.92)' : 'rgba(15, 15, 26, 0.82)',
+                  color: waterMapExpiry ? '#000' : '#fff',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                <FaTint size={13} /> Water
+              </button>
+              <button
+                type="button"
+                aria-label="Toggle Medical Tent overlay"
+                aria-pressed={Boolean(medTentMapExpiry)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMedTentMapExpiry(prev => (prev ? null : Date.now() + 5 * 60 * 1000));
+                }}
+                style={{
+                  minHeight: '38px',
+                  padding: '6px 12px',
+                  borderRadius: '999px',
+                  border: medTentMapExpiry ? '1px solid #ff5252' : '1px solid rgba(255,255,255,0.2)',
+                  background: medTentMapExpiry ? 'rgba(255, 82, 82, 0.94)' : 'rgba(15, 15, 26, 0.82)',
+                  color: '#fff',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                <FaFirstAid size={13} /> Med Tent
+              </button>
+            </div>
+
             {/* Full Screen Toggle Button */}
             <button
+              type="button"
+              aria-label="Open fullscreen map"
               onClick={() => {
                 setIsFullscreenMap(true);
                 setFullscreenZoom(100);
@@ -4430,11 +4160,11 @@ export default function App() {
                 bottom: '16px',
                 right: '16px',
                 zIndex: 10,
-                width: '40px',
-                height: '40px',
+                width: '44px',
+                height: '44px',
                 borderRadius: '50%',
-                background: 'rgba(15, 15, 26, 0.75)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
+                background: 'rgba(15, 15, 26, 0.78)',
+                border: '1px solid rgba(255, 255, 255, 0.18)',
                 color: 'white',
                 display: 'flex',
                 alignItems: 'center',
@@ -4444,8 +4174,6 @@ export default function App() {
                 boxShadow: '0 4px 15px rgba(0,0,0,0.3)',
                 transition: 'all 0.2s'
               }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(15, 15, 26, 0.9)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(15, 15, 26, 0.75)'; }}
             >
               <FaExpand size={16} />
             </button>
@@ -4610,7 +4338,7 @@ export default function App() {
                           ? 'drop-shadow(0 0 8px #FFD700) drop-shadow(0 0 12px #FFD700)'
                           : undefined,
                         transform: ((u.searchingFor?.uid === userData?.uid && (Date.now() - (u.searchingFor?.timestamp || 0) < 3600000)) || (userData?.searchingFor?.uid === u.uid && (Date.now() - (userData.searchingFor?.timestamp || 0) < 3600000)))
-                          ? 'scale(1.2)'
+                          ? 'translate(-50%, -50%) scale(1.2)'
                           : undefined,
                         transition: 'all 0.3s ease'
                       } as any}>
@@ -6190,7 +5918,7 @@ export default function App() {
                 </div>
                 <p style={{ width: '100%', boxSizing: 'border-box', marginBottom: '0.5rem' }}>
                   {tier === 'free' && "You are on the Free Tier. You can join squads but cannot create your own."}
-                  {tier !== 'free' && `You can invite up to ${TIER_LIMITS[tier]} friends to your squad.`}
+                  {tier !== 'free' && `You can invite up to ${TIER_LIMITS[tier]} ${TIER_LIMITS[tier] === 1 ? 'friend' : 'friends'} to your squad.`}
                 </p>
                 {userData?.subscriptionExpiry && (
                   <div style={{ fontSize: '0.8rem', color: 'var(--secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -6461,7 +6189,6 @@ export default function App() {
                     }}
                     onClick={async () => {
                       if (tempDisableGhostBtn) return;
-                      const now = Date.now();
 
                       if (isInCooldown) {
                         return showAlert(`Ghost mode is cooling down. Try again in ${Math.ceil(cooldownRemaining / 60000)} minutes.`);
@@ -6487,8 +6214,7 @@ export default function App() {
                         try {
                           await updateDoc(getUserDocRef(currentUser!.uid), {
                             ghostMode: false,
-                            ghostModeExpiry: null,
-                            ghostModeCooldown: now + 600000 // 10 mins
+                            ghostModeExpiry: null
                           });
                           setTimeout(() => setTempDisableGhostBtn(false), 1000);
                         } catch (err) { console.error(err); setTempDisableGhostBtn(false); }
@@ -6500,7 +6226,7 @@ export default function App() {
                       <h3 style={{ margin: 0, color: isGhostActive ? '#03dac6' : 'white' }}>
                         {tempDisableGhostBtn && !isGhostActive ? 'Turning on Ghost Mode...' : (isInCooldown ? `Cooldown (${Math.ceil(cooldownRemaining / 60000)}m)` : 'Ghost Mode')}
                       </h3>
-                      <p style={{ margin: 0, fontSize: '0.8rem', color: '#888' }}>
+                      <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                         {tempDisableGhostBtn && !isGhostActive
                           ? "Activating..."
                           : (isInCooldown
@@ -6509,14 +6235,33 @@ export default function App() {
                       </p>
                     </div>
                     <div style={{
-                      width: '20px', height: '20px', borderRadius: '50%',
-                      backgroundColor: isGhostActive ? '#03dac6' : '#333',
-                      border: '1px solid #555'
-                    }} />
+                      width: '44px',
+                      height: '24px',
+                      borderRadius: '999px',
+                      padding: '2px',
+                      backgroundColor: isGhostActive ? 'var(--secondary)' : '#444',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: isGhostActive ? 'flex-end' : 'flex-start',
+                      transition: 'background-color 0.2s ease',
+                    }}>
+                      <div style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#fff' }} />
+                    </div>
                   </div>
                 );
               })()}
               <hr style={{ borderColor: '#33333310', margin: '1rem 0', width: '100%' }} />
+
+              {/* Granular Push Notification Settings (Master + 5 Categories) */}
+              {userData?.uid && (
+                <div style={{ width: '100%', boxSizing: 'border-box' }}>
+                  <NotificationSettingsCard
+                    uid={userData.uid}
+                    notificationPrefs={userData.notificationPrefs}
+                    onFeedback={showAlert}
+                  />
+                </div>
+              )}
 
               {/* Map Preference */}
               {!forceNoIcons && (
@@ -7618,13 +7363,15 @@ export default function App() {
 
       {/* Modals */}
       {selectedMember && (
-        <div className="modal-overlay" onClick={() => setSelectedMember(null)}>
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Member profile" onClick={() => { setSelectedMember(null); setActiveModal(null); }}>
           <div className="modal-content" onClick={e => e.stopPropagation()} style={{ position: 'relative', padding: '2rem' }}>
             <button
-              onClick={() => setSelectedMember(null)}
-              style={{ position: 'absolute', top: '15px', right: '15px', background: 'none', border: 'none', color: '#888', cursor: 'pointer', fontSize: '1.2rem' }}
+              type="button"
+              aria-label="Close member profile"
+              onClick={() => { setSelectedMember(null); setActiveModal(null); }}
+              style={{ position: 'absolute', top: '10px', right: '10px', width: '44px', height: '44px', borderRadius: '50%', background: 'rgba(255,255,255,0.06)', border: 'none', color: '#ccc', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             >
-              <FaTimes />
+              <FaTimes size={16} />
             </button>
 
             <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
@@ -7724,14 +7471,27 @@ export default function App() {
                 {(PLANS.find(p => p.id === selectedMember.tier)?.name || 'Free Plan')}
               </div>
 
-              {selectedMemberContext !== 'friend' && selectedMember.uid !== userData?.uid && (
-                <p style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', margin: '0.5rem 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-                  📍 {selectedMember.currentArea || "Unknown Location"}
-                  <span style={{ fontSize: '0.8rem', opacity: 0.7 }}>
-                    ({formatRelativeTime(selectedMember.lastUpdate)})
-                  </span>
-                </p>
-              )}
+              {selectedMemberContext !== 'friend' && selectedMember.uid !== userData?.uid && (() => {
+                const isMemberGhosted = Boolean(
+                  selectedMember.ghostMode &&
+                  selectedMember.ghostModeExpiry &&
+                  selectedMember.ghostModeExpiry > Date.now()
+                );
+                return (
+                  <p style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', margin: '0.5rem 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                    {isMemberGhosted ? (
+                      <>👻 Ghost Mode Active</>
+                    ) : (
+                      <>
+                        📍 {selectedMember.currentArea === 'Out of bounds' ? 'Outside festival grounds' : (selectedMember.currentArea || "Unknown Location")}
+                        <span style={{ fontSize: '0.8rem', opacity: 0.8 }}>
+                          ({formatRelativeTime(selectedMember.lastUpdate)})
+                        </span>
+                      </>
+                    )}
+                  </p>
+                );
+              })()}
 
               {selectedMember.uid !== userData?.uid && (
                 <div style={{ marginBottom: '1.5rem', fontSize: '0.85rem' }}>
@@ -7934,8 +7694,17 @@ export default function App() {
                 </button>
               )}
 
-              {/* Check-in / Vote we go for the location under the user */}
+              {/* Check-in / Vote we go for the location under the user (strictly blocked for Ghost Mode & non-squad friends!) */}
               {(() => {
+                const isMemberGhosted = Boolean(
+                  selectedMember.uid !== userData?.uid &&
+                  selectedMember.ghostMode &&
+                  selectedMember.ghostModeExpiry &&
+                  selectedMember.ghostModeExpiry > Date.now()
+                );
+                const isSameSquadOrSelf = selectedMember.uid === userData?.uid || (selectedMemberContext !== 'friend' && selectedMember.squadId === userData?.squadId);
+                if (isMemberGhosted || !isSameSquadOrSelf) return null;
+
                 const memberArea = (selectedMember.location ? findAreaAtPoint(selectedMember.location) : null)
                   || (selectedMember.currentArea ? areas.find(a => a.name === selectedMember.currentArea) : null);
 
@@ -8033,28 +7802,38 @@ export default function App() {
                   }} className="btn btn-primary w-full">Invite to Squad</button>
                 )}
 
-                {/* Remove Friend */}
+                {/* Remove Friend (Mutual Server Action) */}
                 {selectedMember.uid !== userData?.uid && selectedMemberContext === 'friend' && (
                   <button
+                    type="button"
                     onClick={() => {
                       showConfirm(`Remove ${selectedMember.displayName} from friends?`, async () => {
                         try {
-                          await updateDoc(getUserDocRef(currentUser!.uid), { friends: arrayRemove(selectedMember.uid) });
+                          await apiPost('/api/squad-actions', { action: 'removeFriend', friendUid: selectedMember.uid });
                           setSelectedMember(null);
+                          setActiveModal(null);
                           showAlert("Friend removed.");
-                        } catch (e) { console.error(e); }
+                        } catch (e) {
+                          console.error(e);
+                          showAlert("Failed to remove friend.");
+                        }
                       });
                     }}
                     className="btn w-full"
-                    style={{ background: 'transparent', border: '1px solid rgba(255, 71, 87, 0.3)', color: '#ff4757', marginTop: '0.5rem' }}
+                    style={{ background: 'transparent', border: '1px solid rgba(255, 71, 87, 0.35)', color: '#ff6b7a', marginTop: '0.5rem', minHeight: '44px' }}
                   >
                     Remove Friend
                   </button>
                 )}
 
-                {/* Leave Squad */}
-                {selectedMember.uid === userData?.uid && userData?.squadOwnerId && userData.squadOwnerId !== userData.uid && (
-                  <button onClick={handleLeaveSquad} className="btn btn-danger w-full">Leave Squad</button>
+                {/* Leave or Disband Squad */}
+                {selectedMember.uid === userData?.uid && userData?.squadId && (
+                  (userData.squadOwnerId && userData.squadOwnerId !== userData.uid) ||
+                  (squadData?.members && squadData.members.length > 1)
+                ) && (
+                  <button type="button" onClick={handleLeaveSquad} className="btn btn-danger w-full" style={{ minHeight: '44px' }}>
+                    {userData.squadOwnerId === userData.uid ? 'Disband Squad' : 'Leave Squad'}
+                  </button>
                 )}
               </div>
             </div>
@@ -9199,7 +8978,7 @@ export default function App() {
         <PaymentResultModal
           paymentStatus={paymentStatus}
           onClose={() => {
-            if (paymentStatus === 'pending') {
+            if (paymentStatus === 'pending' || userData?.isPaymentPending) {
               clearPendingPayment();
             }
             setActiveModal(null);
@@ -9211,13 +8990,27 @@ export default function App() {
             setPaymentStatus(null);
             setActiveTab('map');
             window.history.replaceState({}, '', window.location.pathname);
-            window.location.reload();
           }}
           onRetry={() => {
+            if (userData?.isPaymentPending) {
+              clearPendingPayment();
+            }
             navigate('/upgrade');
             setActiveModal(null);
             setPaymentStatus(null);
             window.history.replaceState({}, '', window.location.pathname);
+          }}
+        />
+      )}
+
+      {/* Persistent Push Notification Opt-In Prompt (every session until enabled or disabled in Settings) */}
+      {showNotificationPrompt && currentUser && !activeModal && (
+        <NotificationPromptModal
+          uid={currentUser.uid}
+          onClose={() => setShowNotificationPrompt(false)}
+          onEnabled={() => {
+            setShowNotificationPrompt(false);
+            showAlert('Notifications enabled! You can customize alert types anytime in Profile.');
           }}
         />
       )}
@@ -10030,7 +9823,7 @@ export default function App() {
             top: '20px',
             left: '50%',
             transform: 'translateX(-50%)',
-            zIndex: 99999,
+            zIndex: 100005,
             width: '90%',
             maxWidth: '400px',
             background: 'rgba(20, 20, 20, 0.95)',

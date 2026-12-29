@@ -1,0 +1,55 @@
+import { auth } from '../firebase';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+export function apiUrl(path: string): string {
+    const normalized = path.startsWith('/') ? path : `/${path}`;
+    return `${API_BASE}${normalized}`;
+}
+
+/**
+ * Authenticated JSON POST helper that attaches the current user's Firebase ID Token.
+ */
+export async function apiPost<T = Record<string, unknown>>(
+    path: string,
+    body: Record<string, unknown> = {}
+): Promise<T> {
+    const user = auth.currentUser;
+    if (!user) {
+        throw new Error('You must be signed in to perform this action.');
+    }
+
+    const token = await user.getIdToken();
+    const res = await fetch(apiUrl(path), {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error((data as { error?: string })?.error || `Request failed (${res.status})`);
+    }
+    return data as T;
+}
+
+/**
+ * Fire-and-forget helper for push notifications (never throws to disrupt core UX).
+ */
+export async function sendPushNotification(payload: {
+    type: 'friend_checkin' | 'squad_vote' | 'squad_chat' | 'friend_request' | 'squad_invite' | 'squad_request' | 'schedule_reminder';
+    squadId?: string;
+    recipientUids?: string[];
+    title: string;
+    body: string;
+    data?: Record<string, string | number | boolean>;
+}): Promise<void> {
+    try {
+        await apiPost('/api/send-notification', payload);
+    } catch (err) {
+        console.warn('Push notification dispatch skipped/failed:', err);
+    }
+}

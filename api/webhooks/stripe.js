@@ -1,30 +1,7 @@
 import { buffer } from 'micro';
 import Stripe from 'stripe';
-import admin from 'firebase-admin';
+import { applyPaidCheckoutSession, getDb } from '../_lib/firebaseAdmin.js';
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-
-if (!admin.apps.length) {
-    // Initialize Firebase Admin. 
-    // Expects environment variables for credentials in production (e.g. FIREBASE_SERVICE_ACCOUNT_KEY)
-    // or default credentials on Cloud platforms.
-    try {
-        if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
-            const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
-            admin.initializeApp({
-                credential: admin.credential.cert(serviceAccount)
-            });
-        } else {
-            admin.initializeApp();
-        }
-    } catch (e) {
-        console.error('Firebase Admin Init Error:', e);
-    }
-}
-
-const db = admin.firestore();
-
-// Disable Vercel's default body parsing so we can verify the signature
 export const config = {
     api: {
         bodyParser: false,
@@ -37,55 +14,61 @@ export default async (req, res) => {
         return res.status(405).end('Method Not Allowed');
     }
 
-    const sig = req.headers['stripe-signature'];
+    const secretKey = process.env.STRIPE_SECRET_KEY;
     const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
-    let event;
+    if (!secretKey || !webhookSecret) {
+        console.error('Stripe webhook environment variables are not configured');
+        return res.status(500).json({ error: 'Webhook configuration error' });
+    }
 
+    const stripe = new Stripe(secretKey);
+    const sig = req.headers['stripe-signature'];
+
+    let event;
     try {
         const buf = await buffer(req);
         event = stripe.webhooks.constructEvent(buf, sig, webhookSecret);
     } catch (err) {
-        console.error(`Webhook Error: ${err.message}`);
+        console.error(`Webhook signature verification failed: ${err.message}`);
         return res.status(400).send(`Webhook Error: ${err.message}`);
     }
 
-    if (event.type === 'checkout.session.completed') {
-        const session = event.data.object;
-        const { userId, tierId, purchaseId } = session.metadata;
+    const db = getDb();
 
-        if (userId && tierId) {
-            try {
-                const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days from now
-                const subscriptionEndDate = new Date(expiresAt).toISOString();
-                
-                const finalTier = tierId === 'dev_tier_test' ? 'basic' : tierId;
+    try {
+        if (
+            event.type === 'checkout.session.completed' ||
+            event.type === 'checkout.session.async_payment_succeeded'
+        ) {
+            const session = event.data.object;
+            if (session.payment_status === 'paid') {
+                await applyPaidCheckoutSession({ db, session });
+                console.log(`Processed paid session ${session.id} for user ${session.metadata?.userId}`);
+            }
+        } else if (
+            event.type === 'checkout.session.expired' ||
+            event.type === 'checkout.session.async_payment_failed'
+        ) {
+            const session = event.data.object;
+            const userId = session.metadata?.userId;
+            const purchaseId = session.metadata?.purchaseId;
+            const now = Date.now();
 
-                // Update User Profile
-                await db.collection('users').doc(userId).update({
-                    tier: finalTier,
-                    subscriptionExpiry: expiresAt,
-                    subscriptionEndDate: subscriptionEndDate,
-                    tier_level: finalTier,
-                    tier_expires_at: expiresAt,
-                    isPaymentPending: false
-                });
-
-                // Update Purchase Record
-                if (purchaseId) {
-                    await db.collection('purchases').doc(purchaseId).update({
-                        status: 'completed',
-                        updatedAt: Date.now()
-                    });
-                }
-
-                console.log(`Successfully processed payment for user ${userId} (Purchase: ${purchaseId})`);
-            } catch (error) {
-                console.error('Error updating Firestore in webhook:', error);
-                return res.status(500).json({ error: 'Firestore update failed' });
+            if (userId) {
+                await db.collection('users').doc(userId).update({ isPaymentPending: false }).catch(() => {});
+            }
+            if (purchaseId) {
+                await db.collection('purchases').doc(purchaseId).update({
+                    status: 'failed',
+                    updatedAt: now,
+                }).catch(() => {});
             }
         }
+    } catch (error) {
+        console.error('Error handling Stripe webhook event:', error);
+        return res.status(500).json({ error: 'Webhook processing failed' });
     }
 
-    res.status(200).json({ received: true });
+    return res.status(200).json({ received: true });
 };

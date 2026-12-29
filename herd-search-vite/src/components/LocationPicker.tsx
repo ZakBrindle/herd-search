@@ -1,79 +1,159 @@
-import React, { useState } from 'react';
-import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
-import L from 'leaflet';
+import React, { useEffect, useState } from 'react';
+import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
+import L from 'leaflet';
+import { FaTimes } from 'react-icons/fa';
 
-// Fix Leaflet's default icon path issues in React
 import icon from 'leaflet/dist/images/marker-icon.png';
 import iconShadow from 'leaflet/dist/images/marker-shadow.png';
 
-let DefaultIcon = L.icon({
+const markerIcon = L.icon({
     iconUrl: icon,
     shadowUrl: iconShadow,
     iconSize: [25, 41],
-    iconAnchor: [12, 41]
+    iconAnchor: [12, 41],
 });
 
-L.Marker.prototype.options.icon = DefaultIcon;
-
 interface LocationPickerProps {
-    initialLat: number;
-    initialLon: number;
-    onPick: (lat: number, lon: number) => void;
+    initialLat?: number;
+    initialLon?: number;
+    onPick?: (lat: number, lon: number) => void;
+    onSelect?: (lat: number, lon: number) => void;
     onCancel: () => void;
+    title?: string;
 }
 
-const LocationMarker = ({ position, setPosition }: { position: L.LatLng, setPosition: (p: L.LatLng) => void }) => {
+function MapInvalidator() {
     const map = useMap();
+    useEffect(() => {
+        const t = setTimeout(() => map.invalidateSize(), 150);
+        return () => clearTimeout(t);
+    }, [map]);
+    return null;
+}
 
+function LocationMarker({ position, setPosition }: { position: L.LatLng; setPosition: (pos: L.LatLng) => void }) {
     useMapEvents({
         click(e) {
             setPosition(e.latlng);
-            map.flyTo(e.latlng, map.getZoom());
         },
     });
+    return position ? <Marker position={position} icon={markerIcon} /> : null;
+}
 
-    return position === null ? null : (
-        <Marker position={position} />
-    );
-};
+const LocationPicker: React.FC<LocationPickerProps> = ({ initialLat, initialLon, onPick, onSelect, onCancel, title = 'Pick Map Location' }) => {
+    const defaultLat = initialLat ?? 53.9277;
+    const defaultLon = initialLon ?? -2.2995;
+    const [position, setPosition] = useState<L.LatLng>(new L.LatLng(defaultLat, defaultLon));
 
-const LocationPicker: React.FC<LocationPickerProps> = ({ initialLat, initialLon, onPick, onCancel }) => {
-    // Default to a reasonable location if 0,0 (e.g. Manchester/Beat-Herder area ~53.9, -2.3)
-    // Or user's current GPS if available? For now use initial or fallback.
-    const startLat = initialLat || 53.922;
-    const startLon = initialLon || -2.316;
-
-    const [position, setPosition] = useState<L.LatLng>(new L.LatLng(startLat, startLon));
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onCancel();
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [onCancel]);
 
     return (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2000, background: 'rgba(0,0,0,0.8)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-            <div style={{ width: '90%', height: '80%', background: 'white', borderRadius: '8px', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                <div style={{ padding: '10px', background: '#333', color: 'white', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <h3 style={{ margin: 0 }}>Pick Location</h3>
-                    <button onClick={onCancel} style={{ background: 'none', border: 'none', color: 'white', fontSize: '1.2rem', cursor: 'pointer' }}>✕</button>
+        <div
+            className="modal-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            onClick={onCancel}
+            style={{ zIndex: 100001 }}
+        >
+            <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                    width: '92%',
+                    maxWidth: '620px',
+                    height: '80vh',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '14px',
+                    overflow: 'hidden',
+                    display: 'flex',
+                    flexDirection: 'column',
+                }}
+            >
+                <div
+                    style={{
+                        padding: '0.85rem 1rem',
+                        background: '#181818',
+                        color: 'var(--text-main)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        borderBottom: '1px solid var(--border)',
+                    }}
+                >
+                    <div>
+                        <h3 style={{ margin: 0, fontSize: '1.05rem' }}>{title}</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                            Tap anywhere on the map to place the pin
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        aria-label="Close location picker"
+                        onClick={onCancel}
+                        style={{
+                            background: 'rgba(255,255,255,0.08)',
+                            border: 'none',
+                            color: 'white',
+                            width: '44px',
+                            height: '44px',
+                            borderRadius: '50%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                        }}
+                    >
+                        <FaTimes size={16} />
+                    </button>
                 </div>
-                <div style={{ flex: 1 }}>
-                    <MapContainer center={[startLat, startLon]} zoom={13} style={{ height: '100%', width: '100%' }}>
+
+                <div style={{ flex: 1, position: 'relative' }}>
+                    <MapContainer center={position} zoom={16} style={{ height: '100%', width: '100%' }}>
+                        <MapInvalidator />
                         <TileLayer
+                            attribution="&copy; OpenStreetMap contributors"
                             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                         />
                         <LocationMarker position={position} setPosition={setPosition} />
                     </MapContainer>
                 </div>
-                <div style={{ padding: '10px', background: '#f0f0f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                        <small>Lat: {position.lat.toFixed(6)}</small><br />
-                        <small>Lon: {position.lng.toFixed(6)}</small>
+
+                <div
+                    style={{
+                        padding: '0.9rem 1rem',
+                        background: '#181818',
+                        borderTop: '1px solid var(--border)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        flexWrap: 'wrap',
+                    }}
+                >
+                    <div style={{ fontSize: '0.88rem', color: 'var(--text-main)', fontFamily: 'monospace' }}>
+                        Lat: {position.lat.toFixed(6)}, Lon: {position.lng.toFixed(6)}
                     </div>
-                    <button
-                        onClick={() => onPick(position.lat, position.lng)}
-                        className="btn btn-primary"
-                        style={{ padding: '8px 16px' }}
-                    >
-                        Use This Location
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.65rem' }}>
+                        <button type="button" onClick={onCancel} className="btn btn-secondary" style={{ minHeight: '44px' }}>
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => (onPick || onSelect)?.(position.lat, position.lng)}
+                            className="btn btn-primary"
+                            style={{ minHeight: '44px' }}
+                        >
+                            Confirm Location
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>

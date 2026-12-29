@@ -47,35 +47,43 @@ const SupportSystem = ({ currentUser, isDev = false, visible, onClose, isModal =
     const [chatInput, setChatInput] = useState('');
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
-    // --- Listen for Tickets ---
+    // --- Listen for Tickets (no activeTicket?.id thrashing) ---
     useEffect(() => {
-        if (!visible || !currentUser) return;
+        if (!visible || !currentUser?.uid) return;
 
         let q = query(
             collection(db, 'support_tickets'),
             where('userId', '==', currentUser.uid)
         );
 
-        // If Admin, fetch all tickets
         if (isDev) {
             q = query(collection(db, 'support_tickets'));
         }
 
-        const unsub = onSnapshot(q, (snapshot) => {
-            const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() })) as Ticket[];
-            // Sort by last update
-            docs.sort((a, b) => b.lastUpdate - a.lastUpdate);
-            setTickets(docs);
+        const unsub = onSnapshot(
+            q,
+            (snapshot) => {
+                const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() })) as Ticket[];
+                docs.sort((a, b) => b.lastUpdate - a.lastUpdate);
+                setTickets(docs);
 
-            // Update active ticket if open
-            if (activeTicket) {
-                const updated = docs.find(t => t.id === activeTicket.id);
-                if (updated) setActiveTicket(updated);
+                setActiveTicket(prev => {
+                    if (!prev) return null;
+                    const updated = docs.find(t => t.id === prev.id);
+                    if (!updated) {
+                        setView('list');
+                        return null;
+                    }
+                    return updated;
+                });
+            },
+            (err) => {
+                console.error('Support tickets listener error:', err);
             }
-        });
+        );
 
         return () => unsub();
-    }, [visible, currentUser, isDev, activeTicket?.id]); // Note: dependency on activeTicket.id to re-sync chat
+    }, [visible, currentUser?.uid, isDev]);
 
     // Scroll to bottom of chat
     useEffect(() => {
@@ -87,8 +95,8 @@ const SupportSystem = ({ currentUser, isDev = false, visible, onClose, isModal =
     const handleCreateTicket = async () => {
         if (!newSubject.trim() || !newMessage.trim()) return alert('Please fill in fields.');
 
-        // Limit to 2 open tickets per user
-        const openTickets = tickets.filter(t => t.status === 'open');
+        // Limit to 2 open tickets per user (scoped to own UID so admins don't lock themselves out)
+        const openTickets = tickets.filter(t => t.status === 'open' && t.userId === currentUser.uid);
         if (openTickets.length >= 2) {
             return alert('You already have 2 open tickets. Please resolve or close one before opening a new one.');
         }
@@ -96,16 +104,16 @@ const SupportSystem = ({ currentUser, isDev = false, visible, onClose, isModal =
         const initialMsg: TicketMessage = {
             senderId: currentUser.uid,
             senderName: currentUser.displayName || currentUser.email || 'User',
-            text: newMessage,
+            text: newMessage.trim().slice(0, 2000),
             timestamp: Date.now()
         };
 
         try {
             await addDoc(collection(db, 'support_tickets'), {
                 userId: currentUser.uid,
-                userEmail: currentUser.email,
+                userEmail: currentUser.email || '',
                 type: newType,
-                subject: newSubject,
+                subject: newSubject.trim().slice(0, 120),
                 status: 'open',
                 createdAt: Date.now(),
                 lastUpdate: Date.now(),
@@ -339,8 +347,8 @@ const SupportSystem = ({ currentUser, isDev = false, visible, onClose, isModal =
 
     if (isModal) {
         return (
-            <div className="modal-overlay" style={{ zIndex: 1100 }}>
-                <div className="modal-content" style={{ maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}>
+            <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Customer Support" onClick={onClose}>
+                <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}>
                     {content}
                 </div>
             </div>

@@ -5,276 +5,233 @@ service cloud.firestore {
 
     // --- Admin & Helper Functions ---
     function adminUids() {
-      // Replace with your actual admin UIDs if needed
       return ['bUNLX0K2L7b4pROkz4LR2JUXsjn2', 'z8VvRjk1rmWHKT6nNFCu5eWU12C3'];
     }
 
     function isAdmin() {
       return request.auth != null && (
-        request.auth.uid in adminUids() || 
-        (request.auth.token.email != null && request.auth.token.email.lower() == 'z4kbrindle@gmail.com')
+        request.auth.uid in adminUids() ||
+        (request.auth.token.email != null &&
+         request.auth.token.email_verified == true &&
+         request.auth.token.email.lower() == 'z4kbrindle@gmail.com')
       );
     }
 
-    function areInSameSquad(userId1, userId2) {
-      let user1SquadId = get(/databases/$(database)/documents/users/$(userId1)).data.squadId;
-      let user2SquadId = get(/databases/$(database)/documents/users/$(userId2)).data.squadId;
-      return user1SquadId != null && user1SquadId == user2SquadId;
-    }
-
-    function isMySquadOwner(otherUserId) {
-      let mySquadId = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.squadId;
-      return mySquadId != null && get(/databases/$(database)/documents/squads/$(mySquadId)).data.ownerId == otherUserId;
-    }
-
     // --- Users Collection Rules ---
-    match /users/{userId} { 
+    match /users/{userId} {
       allow read: if request.auth != null && (
         request.auth.uid == userId ||
-        // Allow reading a user's data if they are in the requester's friends list.
+        // Friends can read each other's profile/location (friendships are now strictly server-verified)
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
           'friends' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
           userId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friends
         ) ||
-        // Allow reading if in the same squad
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.squadId != null &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.squadId == resource.data.squadId) ||
+        // Squad members can read each other's profile/location
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.squadId != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.squadId == resource.data.squadId
+        ) ||
         isAdmin()
       );
-      allow create: if request.auth.uid == userId;
-      allow update: if (
-        // User can update their own profile fields (location, area, GPS, squad info, friends)
-        request.auth.uid == userId && (
+
+      // Users can ONLY create their own doc with safe free-tier defaults (prevents signup self-elevation)
+      allow create: if request.auth != null &&
+        request.auth.uid == userId &&
+        (!('tier' in request.resource.data) || request.resource.data.tier == 'free') &&
+        (!('isDev' in request.resource.data) || request.resource.data.isDev == false || isAdmin()) &&
+        (!('unlockedPersonalisePackage' in request.resource.data) || request.resource.data.unlockedPersonalisePackage == false) &&
+        (!('subscriptionExpiry' in request.resource.data) || request.resource.data.subscriptionExpiry == null) &&
+        (!('isPaymentPending' in request.resource.data) || request.resource.data.isPaymentPending == false);
+
+      // Strictly lock down all billing, entitlement, privilege, and social-graph fields to Server/Admin SDK
+      allow update: if request.auth != null && (
+        (
+          request.auth.uid == userId &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-             'location', 'currentArea', 'lastKnownArea', 'useGps', 'lastUpdate',
-            'squadId', 'squadOwnerId', 'friends', 'tier', 'subscriptionExpiry','isPaymentPending', 'lastOverrideTime',
-            'subscriptionEndDate', 'tier_level', 'tier_expires_at', 'unlockedPersonalisePackage',
-            'statusMessage', 'statusTimestamp', 'ghostMode', 'ghostModeExpiry', 'ghostModeCooldown',
-            'fcmToken', 'hasSeenWelcome', 'schedule', 'lastSeenWrapped', 'searchingFor', 'lastRatedWeek',
-            'mapPreference', 'hasRated', 'avatarColor', 'avatarEffects', 'useHighQualityImages', 'avatarHaloSkin', 'avatarPartyhatSkin', 'avatarTrafficconeSkin', 'mapNoIcons',
-            'markerSize',
-            'staleNotificationSent',
-            'isDev',
-            'chatCountThisHour',
-            'chatHourStart'
-          ])
+            'location', 'currentArea', 'lastKnownArea', 'useGps', 'lastUpdate',
+            'squadId', 'squadOwnerId',
+            'statusMessage', 'statusTimestamp',
+            'ghostMode', 'ghostModeExpiry',
+            'fcmToken', 'fcmTokens', 'notificationPrefs',
+            'hasSeenWelcome', 'schedule', 'lastSeenWrapped', 'searchingFor', 'lastRatedWeek',
+            'mapPreference', 'hasRated', 'avatarColor', 'avatarEffects',
+            'useHighQualityImages', 'avatarHaloSkin', 'avatarPartyhatSkin', 'avatarTrafficconeSkin',
+            'mapNoIcons', 'markerSize', 'markerFadeHours', 'staleNotificationSent',
+            'tentPin', 'displayName', 'photoURL'
+          ]) &&
+          // If user updates squadId/squadOwnerId themselves, it may ONLY link a brand-new solo squad they own
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['squadId', 'squadOwnerId']) ||
+            (
+              request.resource.data.squadOwnerId == request.auth.uid &&
+              request.resource.data.squadId != null &&
+              get(/databases/$(database)/documents/squads/$(request.resource.data.squadId)).data.ownerId == request.auth.uid
+            )
+          )
         )
-        // Squad owner can set squadId to null for members
-        || (
-          resource.data.squadId != null &&
-          get(/databases/$(database)/documents/squads/$(resource.data.squadId)).data.ownerId == request.auth.uid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['squadId']) &&
-          request.resource.data.squadId == null
-        )
-        // Allow another user to add themselves to my friends list (mutual add)
-        || (
-          request.auth.uid != userId &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friends']) &&
-          // Modified rule: Checks if 'friends' field exists on target doc, defaulting to empty array logic
-          request.resource.data.friends.size() == (resource.data.keys().hasAny(['friends']) ? resource.data.friends.size() : 0) + 1 &&
-          request.auth.uid in request.resource.data.friends
-        )
-        // Allow squad owner to set squadId and squadOwnerId for a user who is added to their squad
-        || (
-          request.resource.data.squadId != null &&
-          get(/databases/$(database)/documents/squads/$(request.resource.data.squadId)).data.ownerId == request.auth.uid &&
-          request.resource.data.squadOwnerId == request.auth.uid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['squadId', 'squadOwnerId'])
-        )
-        // Allow Admins to update user details (such as manually overriding tiers)
         || isAdmin()
       );
 
-      // --- ADDED: Wrapped / Daily Stats ---
+      // --- Wrapped / Daily Stats ---
       match /dailyStats/{dateStr} {
         allow read: if request.auth != null && (request.auth.uid == userId || isAdmin());
         allow write: if request.auth != null && request.auth.uid == userId;
       }
     }
 
-    // --- Purchases Collection Rules ---
+    // --- Purchases Collection Rules (SERVER-WRITE ONLY: prevents receipt forgery & payment bypass) ---
     match /purchases/{purchaseId} {
-      // Users can see their own purchases (by UID or Email fallback), admins can see all
-      allow read, update: if request.auth != null && (
-        resource.data.userId == request.auth.uid || 
-        (resource.data.keys().hasAll(['userEmail']) && request.auth.token.email != null && resource.data.userEmail.lower() == request.auth.token.email.lower()) ||
+      allow read: if request.auth != null && (
+        resource.data.userId == request.auth.uid ||
+        (resource.data.keys().hasAll(['userEmail']) &&
+         request.auth.token.email != null &&
+         resource.data.userEmail.lower() == request.auth.token.email.lower()) ||
         isAdmin()
       );
-      // Users can create their own purchase records
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow create, update, delete: if isAdmin();
     }
 
-    // --- Stripe Customers Collection Rules (for Firebase Stripe Extension) ---
-    match /customers/{uid} {
-      allow read: if request.auth.uid == uid;
+    // --- Redeemed Stripe Sessions (Server-only idempotency ledger) ---
+    match /stripe_sessions/{sessionId} {
+      allow read, write: if false;
+    }
 
+    // --- Stripe Customers Collection Rules ---
+    match /customers/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
       match /checkout_sessions/{id} {
-        allow read, write: if request.auth.uid == uid;
+        allow read, write: if request.auth != null && request.auth.uid == uid;
       }
       match /subscriptions/{id} {
-        allow read: if request.auth.uid == uid;
+        allow read: if request.auth != null && request.auth.uid == uid;
       }
       match /payments/{id} {
-        allow read: if request.auth.uid == uid;
+        allow read: if request.auth != null && request.auth.uid == uid;
       }
     }
 
-    // --- Stripe Products Collection Rules (for Firebase Stripe Extension) ---
     match /products/{id} {
       allow read: if true;
-
-      match /prices/{id} {
-        allow read: if true;
-      }
-      match /tax_rates/{id} {
-        allow read: if true;
-      }
+      match /prices/{id} { allow read: if true; }
+      match /tax_rates/{id} { allow read: if true; }
     }
 
-    // --- Squads Collection Rules ---
-   match /squads/{squadId} {
+    // --- Squads Collection Rules (Joins & kicks enforced server-side with TIER_LIMITS) ---
+    match /squads/{squadId} {
       allow read: if request.auth != null && (
         request.auth.uid in resource.data.members ||
         isAdmin() ||
-        // Allow reading if you are friends with ANY member of the squad
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
           'friends' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friends.hasAny(resource.data.members)
         )
       );
+
       allow create: if request.auth != null &&
         request.auth.uid == request.resource.data.ownerId &&
-        request.resource.data.members[0] == request.auth.uid &&
-        request.resource.data.members.size() == 1;
+        request.resource.data.members.size() == 1 &&
+        request.resource.data.members[0] == request.auth.uid;
+
       allow update: if request.auth != null && (
-        resource.data.ownerId == request.auth.uid || // Squad owner can update
-        isAdmin() || // Admin can update
-        // Allow a user to add themselves to the members array when accepting an invite
-        // NOTE: This rule is a security compromise if not paired with server-side validation
-        // as it allows any authenticated user to add themselves to any squad's members array
-        // if it's the only change and they weren't already a member.
+        isAdmin() ||
+        // Squad owner can update activeVote / pendingMembers / meetupPin (NOT bypass members limit directly)
         (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members']) &&
-          request.resource.data.members.size() == resource.data.members.size() + 1 &&
-          request.resource.data.members.hasAll(resource.data.members) &&
-          request.resource.data.members.hasAny([request.auth.uid]) &&
-          !resource.data.members.hasAny([request.auth.uid])
-        )
-        // --- ADDED: Allow a user to remove themselves from the members array to leave the squad ---
-        || (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members']) &&
-          request.resource.data.members.size() == resource.data.members.size() - 1 &&
-          resource.data.members.hasAny([request.auth.uid]) &&
-          !request.resource.data.members.hasAny([request.auth.uid]) &&
-          // Only allow if the user is not the owner (owner must use delete)
-          resource.data.ownerId != request.auth.uid
-        )
-         // --- ADDED: Allow members to vote (update activeVote) ---
-        || (
+          resource.data.ownerId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeVote', 'pendingMembers', 'meetupPin'])
+        ) ||
+        // Squad members can vote (update activeVote) or update meetupPin
+        (
           request.auth.uid in resource.data.members &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeVote'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeVote', 'meetupPin'])
         )
       );
+
       allow delete: if request.auth != null && (
         resource.data.ownerId == request.auth.uid ||
         isAdmin()
       );
 
-      // --- ADDED: Squad Chat Messages ---
+      // --- Squad Chat Messages ---
       match /messages/{messageId} {
         allow read: if request.auth != null && (
           request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members ||
           isAdmin()
         );
-        allow create: if request.auth != null && (
-          (request.auth.uid == request.resource.data.senderId &&
-           request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members) ||
-          (request.resource.data.senderId == 'system' && (
-            request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members ||
-            (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-             'friends' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friends.hasAny(get(/databases/$(database)/documents/squads/$(squadId)).data.members)
-            )
-          ))
-        );
-        allow update: if request.auth != null && (
-          request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members
-        );
+        allow create: if request.auth != null &&
+          request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.resource.data.content is string &&
+          request.resource.data.content.size() <= 1000;
+        // Members can only add/remove THEIR OWN reaction key on a message
+        allow update: if request.auth != null &&
+          request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']);
       }
     }
 
-    // --- Collection Group Match for Messages (for admin queries) ---
+    // --- Collection Group Match for Messages (Admin only) ---
     match /{path=**}/messages/{messageId} {
-      allow read: if request.auth != null && isAdmin();
+      allow read: if isAdmin();
     }
-    
-     // --- Squad Invites Collection Rules ---
+
+    // --- Squad Invites Collection Rules ---
     match /squadInvites/{inviteId} {
-      // Allow reading if the user is the sender or recipient or an admin
       allow read: if request.auth != null && (
         resource.data.from == request.auth.uid ||
         resource.data.to == request.auth.uid ||
         isAdmin()
       );
-      // Allow creating if the sender is the authenticated user
       allow create: if request.auth != null &&
         request.resource.data.from == request.auth.uid &&
-        // Optionally, ensure 'to' is a valid user
         exists(/databases/$(database)/documents/users/$(request.resource.data.to));
-      // Optionally, allow update/delete for sender or recipient
       allow update, delete: if request.auth != null && (
         resource.data.from == request.auth.uid ||
-        resource.data.to == request.auth.uid
+        resource.data.to == request.auth.uid ||
+        isAdmin()
       );
     }
 
     // --- Areas Collection Rules ---
     match /areas/{areaId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null && isAdmin();
+      allow write: if isAdmin();
     }
 
-    // --- Config Collection ---
+    // --- Config Collection (Admin only - no user-editable isDev bypass) ---
     match /config/{docId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null && (
-        isAdmin() || 
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isDev == true)
-      );
+      allow write: if isAdmin();
     }
 
     // --- Friend Requests Collection Rules ---
     match /friendRequests/{requestId} {
       allow read: if request.auth != null && (
-        resource.data.to == request.auth.uid || 
+        resource.data.to == request.auth.uid ||
         resource.data.from == request.auth.uid ||
         isAdmin()
       );
-      allow create: if request.auth != null && request.resource.data.from == request.auth.uid;
-      allow update: if request.auth != null && (
-        (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid) ||
-        (request.resource.data.to == request.auth.uid || request.resource.data.from == request.auth.uid)
+      allow create: if request.auth != null &&
+        request.resource.data.from == request.auth.uid &&
+        request.resource.data.to != request.auth.uid;
+      allow update, delete: if request.auth != null && (
+        resource.data.to == request.auth.uid ||
+        resource.data.from == request.auth.uid ||
+        isAdmin()
       );
-      allow delete: if request.auth != null && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
     }
 
-    // --- Public Profiles (for email lookup) ---
+    // --- Public Profiles (for email lookup & display names) ---
     match /public/user_profiles/users/{userId} {
       allow read: if request.auth != null;
-      allow write: if request.auth.uid == userId;
+      allow write: if request.auth != null && (request.auth.uid == userId || isAdmin());
     }
 
     // --- Support Tickets ---
     match /support_tickets/{ticketId} {
-      // Users can see their own tickets, admins can see all
-      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || request.auth.uid in adminUids());
-      // Users can create tickets
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-      // Users can update (send msg) their own tickets, Admins can update any
       allow update: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
-      // Only admins can delete tickets
-      allow delete: if request.auth != null && isAdmin();
+      allow delete: if isAdmin();
     }
 
     // --- Feedback Collection Rules ---
@@ -285,11 +242,21 @@ service cloud.firestore {
 
     // --- Squad Join Requests Collection Rules ---
     match /squadJoinRequests/{requestId} {
-      allow read: if request.auth != null && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
-      allow create: if request.auth != null && request.resource.data.from == request.auth.uid;
-      allow update: if request.auth != null && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
-      allow delete: if request.auth != null && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow read: if request.auth != null && (
+        resource.data.to == request.auth.uid ||
+        resource.data.from == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if request.auth != null &&
+        request.resource.data.from == request.auth.uid &&
+        request.resource.data.to != request.auth.uid;
+      allow update, delete: if request.auth != null && (
+        resource.data.to == request.auth.uid ||
+        resource.data.from == request.auth.uid ||
+        isAdmin()
+      );
     }
+
     // --- Whats On Feature Rules ---
     match /whats_on_stages/{stageId} {
       allow read: if request.auth != null;

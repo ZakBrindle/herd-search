@@ -2,8 +2,13 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { type User, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, onSnapshot, getDoc, setDoc, updateDoc, collection, addDoc, type DocumentData } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import {
+    DEFAULT_NOTIFICATION_PREFS,
+    unregisterDevicePushToken,
+    type NotificationPrefs,
+} from '../utils/notifications';
 
-// --- Types (Copied from App.tsx for consistency) ---
+// --- Types ---
 export type Point = { x: number; y: number };
 export type Tier = 'free' | 'basic' | 'standard' | 'premium' | 'festival' | 'dev_tier_test';
 
@@ -29,6 +34,8 @@ export type UserData = DocumentData & {
     statusTimestamp?: number;
     isPaymentPending?: boolean;
     fcmToken?: string;
+    fcmTokens?: string[];
+    notificationPrefs?: NotificationPrefs;
     ghostModeCooldown?: number;
     hasSeenWelcome?: boolean;
     searchingFor?: { uid: string; timestamp: number };
@@ -39,8 +46,10 @@ export type UserData = DocumentData & {
     avatarEffects?: string[];
     avatarHaloSkin?: string;
     avatarPartyhatSkin?: string;
+    avatarTrafficconeSkin?: string;
     useHighQualityImages?: boolean;
     markerFadeHours?: number;
+    tentPin?: { x: number; y: number; updatedAt: number } | null;
 };
 
 interface AuthContextType {
@@ -74,31 +83,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     const userRef = doc(db, 'users', user.uid);
                     const publicProfileRef = doc(db, 'public/user_profiles/users', user.uid);
 
-                    let userDoc;
-                    try {
-                        userDoc = await getDoc(userRef);
-                    } catch (e) {
-                        console.error("Error fetching user doc during init:", e);
-                        throw e;
-                    }
-
-                    const envEmail = import.meta.env.VITE_ZAKS_PERSONAL_EMAIL_ADDRESS?.toLowerCase();
-                    // Ensure isDev is explicitly boolean true or false. NEVER undefined.
-                    const isDev = !!(user.email?.toLowerCase() === 'z4kbrindle@gmail.com' || (envEmail && user.email?.toLowerCase() === envEmail));
+                    const userDoc = await getDoc(userRef);
 
                     if (!userDoc.exists()) {
-                        console.log("Creating new user profile...");
                         const profileData = {
                             uid: user.uid,
-                            displayName: user.displayName,
-                            email: user.email?.toLowerCase(),
-                            photoURL: user.photoURL,
+                            displayName: user.displayName || 'Festival Goer',
+                            email: user.email?.toLowerCase() || '',
+                            photoURL: user.photoURL || '',
                             tier: 'free' as Tier,
-                            isDev,
-                            createdAt: Date.now()
+                            isDev: false,
+                            unlockedPersonalisePackage: false,
+                            isPaymentPending: false,
+                            createdAt: Date.now(),
                         };
 
-                        // Create User Doc
                         await setDoc(userRef, {
                             ...profileData,
                             friends: [],
@@ -107,31 +106,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                             useGps: true,
                             lastKnownArea: 'unknown',
                             hasSeenWelcome: false,
-                            staleNotificationSent: false
+                            staleNotificationSent: false,
+                            notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
                         });
-                        await setDoc(publicProfileRef, profileData);
+                        await setDoc(publicProfileRef, {
+                            uid: profileData.uid,
+                            displayName: profileData.displayName,
+                            email: profileData.email,
+                            photoURL: profileData.photoURL,
+                        });
 
-                        // Create Squad
-                        const squadDoc = await addDoc(collection(db, "squads"), {
+                        const squadDoc = await addDoc(collection(db, 'squads'), {
                             ownerId: user.uid,
                             members: [user.uid],
                             pendingMembers: [],
                             createdAt: Date.now(),
                         });
 
-                        // Link Squad
                         await updateDoc(userRef, {
                             squadId: squadDoc.id,
                             squadOwnerId: user.uid,
                         });
                     } else {
-                        // Existing user checks
                         const data = userDoc.data();
-                        const updates: any = {};
-                        if (isDev && !data?.isDev) updates.isDev = true;
-                        if (!data?.tier) updates.tier = 'free';
+                        const updates: Record<string, unknown> = {};
                         if (!data?.squadId) {
-                            const squadDoc = await addDoc(collection(db, "squads"), {
+                            const squadDoc = await addDoc(collection(db, 'squads'), {
                                 ownerId: user.uid,
                                 members: [user.uid],
                                 pendingMembers: [],
@@ -139,6 +139,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                             });
                             updates.squadId = squadDoc.id;
                             updates.squadOwnerId = user.uid;
+                        }
+                        if (!data?.notificationPrefs) {
+                            updates.notificationPrefs = DEFAULT_NOTIFICATION_PREFS;
                         }
                         if (Object.keys(updates).length > 0) {
                             await updateDoc(userRef, updates);
@@ -149,8 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     setUserData(null);
                 }
             } catch (err) {
-                console.error("Critical Auth Init Error:", err);
-                // Force logout so user is not stuck in limbo
+                console.error('Critical Auth Init Error:', err);
                 await firebaseSignOut(auth);
                 setCurrentUser(null);
                 setUserData(null);
@@ -169,15 +171,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
         }
 
-        const unsubUser = onSnapshot(doc(db, 'users', currentUser.uid), (doc) => {
-            if (doc.exists()) {
-                setUserData(doc.data() as UserData);
+        const unsubUser = onSnapshot(
+            doc(db, 'users', currentUser.uid),
+            (docSnap) => {
+                if (docSnap.exists()) {
+                    setUserData(docSnap.data() as UserData);
+                }
+            },
+            (err) => {
+                console.error('UserData snapshot error:', err);
             }
-        });
+        );
         return () => unsubUser();
     }, [currentUser?.uid, loading]);
 
-    const signOut = () => {
+    const signOut = async () => {
+        if (currentUser?.uid) {
+            await unregisterDevicePushToken(currentUser.uid);
+        }
         return firebaseSignOut(auth);
     };
 

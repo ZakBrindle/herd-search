@@ -34,8 +34,8 @@ const DAY_INDEX = {
 };
 
 const getAbsoluteMinutesForDate = (date: Date) => {
-    // Start of Thursday: 2026-07-16 10:00:00 (local time)
-    const startOfThursday = new Date('2026-07-16T10:00:00');
+    // Start of Beat-Herder Thursday 09:00 BST (+01:00)
+    const startOfThursday = new Date('2026-07-16T09:00:00+01:00');
     const diffMs = date.getTime() - startOfThursday.getTime();
     return diffMs / (60 * 1000);
 };
@@ -43,13 +43,11 @@ const getAbsoluteMinutesForDate = (date: Date) => {
 const getAbsoluteMinutesForItem = (day: 'Thursday' | 'Friday' | 'Saturday' | 'Sunday', timeStr: string) => {
     const dayIdx = DAY_INDEX[day];
     const [hour, minute] = timeStr.split(':').map(Number);
-    
-    let adjustedHour = hour;
-    if (hour < 10) {
-        adjustedHour = hour + 24; // late night slots (00:00 to 04:00) belong to the same festival day
-    }
-    
-    return (dayIdx * 24 * 60) + (adjustedHour * 60) + minute - 600;
+
+    // Match StageSchedule: festival day starts at 09:00; hours < 9 belong to post-midnight continuation
+    const adjustedHour = hour < 9 ? hour + 24 : hour;
+
+    return (dayIdx * 24 * 60) + (adjustedHour * 60) + minute - (9 * 60);
 };
 
 export default function ScheduleTab({
@@ -87,7 +85,7 @@ export default function ScheduleTab({
         { uid: userData.uid, displayName: 'My Schedule' },
         ...squadMembers.filter(m => m.uid !== userData.uid).map(m => ({
             uid: m.uid,
-            displayName: `${m.displayName?.split(' ')[0]}'s Schedule`
+            displayName: `${(m.displayName || 'Friend').split(' ')[0]}'s Schedule`
         }))
     ];
 

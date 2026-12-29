@@ -1,0 +1,256 @@
+import React, { useState } from 'react';
+import { doc, updateDoc } from 'firebase/firestore';
+import { FaBell, FaBellSlash } from 'react-icons/fa';
+import { db } from '../firebase';
+import {
+    getPushEnvironment,
+    normalizeNotificationPrefs,
+    registerAndSubscribePush,
+    type NotificationPrefs,
+} from '../utils/notifications';
+
+interface NotificationSettingsCardProps {
+    uid: string;
+    notificationPrefs?: Partial<NotificationPrefs> | null;
+    onFeedback?: (msg: string) => void;
+}
+
+const PREF_ROWS: Array<{
+    key: keyof Omit<NotificationPrefs, 'enabled'>;
+    label: string;
+    description: string;
+}> = [
+    {
+        key: 'friendCheckIns',
+        label: 'Friend Check-Ins',
+        description: 'When a squadmate checks in at a stage or area',
+    },
+    {
+        key: 'squadVotes',
+        label: 'Squad Votes',
+        description: 'When a new vote starts or finishes',
+    },
+    {
+        key: 'squadChat',
+        label: 'Group Chat',
+        description: 'New messages in your squad chat',
+    },
+    {
+        key: 'friendRequests',
+        label: 'Friend & Squad Requests',
+        description: 'Incoming friend requests, squad invites & join requests',
+    },
+    {
+        key: 'scheduleReminders',
+        label: 'Upcoming Schedule',
+        description: '15-minute heads-up before your saved acts start',
+    },
+];
+
+const ToggleSwitch: React.FC<{
+    checked: boolean;
+    disabled?: boolean;
+    label: string;
+    onToggle: () => void;
+}> = ({ checked, disabled, label, onToggle }) => (
+    <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        disabled={disabled}
+        onClick={onToggle}
+        style={{
+            width: '48px',
+            height: '28px',
+            borderRadius: '999px',
+            border: 'none',
+            padding: '3px',
+            background: checked ? 'var(--secondary)' : '#444',
+            cursor: disabled ? 'not-allowed' : 'pointer',
+            opacity: disabled ? 0.5 : 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: checked ? 'flex-end' : 'flex-start',
+            transition: 'background 0.2s ease',
+            flexShrink: 0,
+        }}
+    >
+        <span
+            style={{
+                width: '22px',
+                height: '22px',
+                borderRadius: '50%',
+                background: '#ffffff',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.4)',
+                display: 'block',
+            }}
+        />
+    </button>
+);
+
+const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
+    uid,
+    notificationPrefs,
+    onFeedback,
+}) => {
+    const [busy, setBusy] = useState(false);
+    const prefs = normalizeNotificationPrefs(notificationPrefs);
+    const env = getPushEnvironment();
+    const isBrowserGranted = env.permission === 'granted';
+    const isMasterOn = prefs.enabled && isBrowserGranted;
+
+    const handleMasterToggle = async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            if (!isMasterOn) {
+                const res = await registerAndSubscribePush(uid);
+                if (!res.ok) {
+                    onFeedback?.(res.reason || 'Could not enable notifications.');
+                } else {
+                    onFeedback?.('Notifications enabled!');
+                }
+            } else {
+                await updateDoc(doc(db, 'users', uid), {
+                    'notificationPrefs.enabled': false,
+                });
+                onFeedback?.('Notifications paused.');
+            }
+        } catch (err) {
+            onFeedback?.(err instanceof Error ? err.message : 'Failed to update notification settings.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleTypeToggle = async (key: keyof Omit<NotificationPrefs, 'enabled'>) => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            const nextVal = !prefs[key];
+            await updateDoc(doc(db, 'users', uid), {
+                [`notificationPrefs.${key}`]: nextVal,
+            });
+        } catch (err) {
+            onFeedback?.(err instanceof Error ? err.message : 'Failed to save preference.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const statusBadge = (() => {
+        if (env.requiresHomeScreenInstall) return { text: 'Add to Home Screen (iOS)', color: '#ffb74d' };
+        if (env.permission === 'denied') return { text: 'Blocked in Browser', color: '#cf6679' };
+        if (!env.isSupported) return { text: 'Unsupported Browser', color: '#b0b0b0' };
+        if (isMasterOn) return { text: 'Active', color: '#03dac6' };
+        return { text: 'Off', color: '#b0b0b0' };
+    })();
+
+    return (
+        <div
+            style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border)',
+                borderRadius: '14px',
+                padding: '1rem 1.15rem',
+                marginBottom: '1rem',
+            }}
+        >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div
+                        style={{
+                            width: '40px',
+                            height: '40px',
+                            borderRadius: '10px',
+                            background: isMasterOn ? 'rgba(3,218,198,0.14)' : 'rgba(255,255,255,0.06)',
+                            color: isMasterOn ? 'var(--secondary)' : 'var(--text-muted)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                        }}
+                    >
+                        {isMasterOn ? <FaBell size={18} /> : <FaBellSlash size={18} />}
+                    </div>
+                    <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-main)' }}>
+                                Push Notifications
+                            </span>
+                            <span
+                                style={{
+                                    fontSize: '0.72rem',
+                                    fontWeight: 700,
+                                    color: statusBadge.color,
+                                    background: 'rgba(255,255,255,0.06)',
+                                    padding: '2px 8px',
+                                    borderRadius: '999px',
+                                }}
+                            >
+                                {statusBadge.text}
+                            </span>
+                        </div>
+                        <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                            {env.requiresHomeScreenInstall
+                                ? 'Install to Home Screen via Safari Share menu to receive alerts.'
+                                : env.permission === 'denied'
+                                    ? 'Enable notifications in your device or browser site settings.'
+                                    : 'Receive live squad, chat, and schedule alerts.'}
+                        </p>
+                    </div>
+                </div>
+
+                <ToggleSwitch
+                    checked={isMasterOn}
+                    disabled={busy || !env.isSupported || env.permission === 'denied'}
+                    label="Toggle all push notifications"
+                    onToggle={handleMasterToggle}
+                />
+            </div>
+
+            {isMasterOn && (
+                <div
+                    style={{
+                        marginTop: '1rem',
+                        paddingTop: '0.85rem',
+                        borderTop: '1px solid var(--border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.85rem',
+                    }}
+                >
+                    {PREF_ROWS.map((row) => (
+                        <div
+                            key={row.key}
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '12px',
+                            }}
+                        >
+                            <div>
+                                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-main)' }}>
+                                    {row.label}
+                                </div>
+                                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                    {row.description}
+                                </div>
+                            </div>
+                            <ToggleSwitch
+                                checked={prefs[row.key]}
+                                disabled={busy}
+                                label={`Toggle ${row.label} notifications`}
+                                onToggle={() => handleTypeToggle(row.key)}
+                            />
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default NotificationSettingsCard;

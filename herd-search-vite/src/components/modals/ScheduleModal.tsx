@@ -29,15 +29,15 @@ interface ScheduleModalProps {
 const STAGES = [
     'Main Stage',
     'The Ring',
-    'The Fortress',
-    'The Toil Trees',
+    'Fortress',
+    'Toil Trees',
     'Garage',
     'The Snug',
     'Working Mens Club',
     'Bushrocker Hi-Fi',
     'Sunrise',
-    'The Factory',
-    'Hubba Bubba',
+    'Factory',
+    'Bubba Gumma',
     'Launderette',
     'Smoking Tentacles',
     'Waterfall',
@@ -45,12 +45,12 @@ const STAGES = [
     'Other'
 ];
 
-// Generate time slots from 10:00 AM to 4:00 AM (next day)
+// Generate time slots from 09:00 AM to 4:00 AM (next day) matching StageSchedule
 const generateTimeSlots = () => {
     const slots: string[] = [];
 
-    // 10:00 AM to 11:30 PM
-    for (let hour = 10; hour < 24; hour++) {
+    // 09:00 AM to 11:30 PM
+    for (let hour = 9; hour < 24; hour++) {
         slots.push(`${hour.toString().padStart(2, '0')}:00`);
         slots.push(`${hour.toString().padStart(2, '0')}:30`);
     }
@@ -100,14 +100,14 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
     };
 
     const saveScheduleItem = async (day: string, time: string, stage: string, performer: string) => {
+        if (!stage.trim() || !performer.trim()) {
+            showAlert("Please select a stage and enter a performer name.");
+            return;
+        }
+
         const key = `${day}-${time}`;
         const newSchedule = { ...schedule };
-
-        if (stage && performer) {
-            newSchedule[key] = { day: day as any, time, stage, performer };
-        } else {
-            delete newSchedule[key];
-        }
+        newSchedule[key] = { day: day as ScheduleItem['day'], time, stage: stage.trim(), performer: performer.trim() };
 
         try {
             await updateDoc(doc(db, 'users', userData.uid), {
@@ -125,38 +125,39 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
 
     const copyToMySchedule = async (item: ScheduleItem) => {
         const key = `${item.day}-${item.time}`;
-        const existingItem = schedule[key];
 
-        const performCopy = async () => {
-            try {
-                const myScheduleDoc = await getDoc(doc(db, 'users', userData.uid));
-                const mySchedule = myScheduleDoc.exists() ? (myScheduleDoc.data().schedule || {}) : {};
+        try {
+            const myScheduleDoc = await getDoc(doc(db, 'users', userData.uid));
+            const mySchedule: UserSchedule = myScheduleDoc.exists() ? (myScheduleDoc.data().schedule || {}) : {};
+            const existingItem = mySchedule[key];
 
-                mySchedule[key] = { ...item };
+            const performCopy = async () => {
+                try {
+                    const updatedSchedule = { ...mySchedule, [key]: { ...item } };
+                    await updateDoc(doc(db, 'users', userData.uid), {
+                        schedule: updatedSchedule
+                    });
+                    showAlert(`Copied ${item.performer} to your schedule!`);
+                    if (onClose) onClose();
+                } catch (error) {
+                    console.error("Error copying to schedule:", error);
+                    showAlert("Failed to copy to your schedule");
+                }
+            };
 
-                await updateDoc(doc(db, 'users', userData.uid), {
-                    schedule: mySchedule
-                });
-
-                showAlert(`Copied ${item.performer} to your schedule!`);
-                if (onClose) onClose(); // Close the modal so they can see the next popup or return to map
-            } catch (error) {
-                console.error("Error copying to schedule:", error);
-                showAlert("Failed to copy to your schedule");
+            if (existingItem && !isViewingOwnSchedule) {
+                showConfirm(
+                    `You already have "${existingItem.performer}" scheduled for ${item.day} at ${item.time}. Which would you like to keep?`,
+                    performCopy,
+                    `Keep ${item.performer}`,
+                    `Keep ${existingItem.performer}`
+                );
+            } else {
+                await performCopy();
             }
-        };
-
-        if (existingItem && !isViewingOwnSchedule) {
-            if (onClose) onClose(); // Close instantly so they see the confirm popup
-            showConfirm(
-                `You already have "${existingItem.performer}" scheduled for ${item.day} at ${item.time}. Which would you like to keep?`,
-                performCopy,
-                `Keep ${item.performer}`,
-                `Keep ${existingItem.performer}`
-            );
-        } else {
-            if (onClose) onClose(); // Close instantly
-            await performCopy();
+        } catch (error) {
+            console.error("Error checking schedule conflict:", error);
+            showAlert("Failed to copy to your schedule");
         }
     };
 
@@ -418,13 +419,14 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
                                             style={{
                                                 flex: 1,
                                                 background: 'transparent',
-                                                border: '1px dashed #444',
+                                                border: '1px dashed #555',
                                                 padding: '12px',
-                                                fontSize: '0.85rem',
-                                                color: '#666',
+                                                fontSize: '0.88rem',
+                                                color: 'var(--text-muted)',
                                                 justifyContent: 'center',
                                                 transition: 'all 0.2s',
-                                                textAlign: 'center'
+                                                textAlign: 'center',
+                                                minHeight: '44px'
                                             }}
                                             onMouseOver={(e) => {
                                                 e.currentTarget.style.borderColor = 'var(--primary)';
@@ -432,8 +434,8 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
                                                 e.currentTarget.style.background = 'rgba(187, 134, 252, 0.05)';
                                             }}
                                             onMouseOut={(e) => {
-                                                e.currentTarget.style.borderColor = '#444';
-                                                e.currentTarget.style.color = '#666';
+                                                e.currentTarget.style.borderColor = '#555';
+                                                e.currentTarget.style.color = 'var(--text-muted)';
                                                 e.currentTarget.style.background = 'transparent';
                                             }}
                                         >
@@ -441,7 +443,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
                                         </button>
                                     ) : (
                                         // Empty slot - viewing someone else's schedule
-                                        <div style={{ flex: 1, color: '#444', fontSize: '0.85rem', fontStyle: 'italic' }}>
+                                        <div style={{ flex: 1, color: 'var(--text-muted)', fontSize: '0.85rem', fontStyle: 'italic' }}>
                                             No plans scheduled
                                         </div>
                                     )}
@@ -458,7 +460,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
     }
 
     return (
-        <div className="modal-overlay" onClick={onClose} style={{ zIndex: 9999 }}>
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Festival Schedule" onClick={onClose}>
             {content}
         </div>
     );

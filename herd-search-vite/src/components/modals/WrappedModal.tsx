@@ -48,13 +48,23 @@ export default function WrappedModal({ stats, friendsData, onClose, isFestival }
         }
     };
 
-    const dayName = new Date(stats.date).toLocaleDateString(undefined, { weekday: 'long' });
-    const isToday = new Date(stats.date).toDateString() === new Date().toDateString();
+    const prevSlide = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (slideIndex > 0) {
+            setSlideIndex(prev => prev - 1);
+        }
+    };
+
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(stats.date)
+        ? new Date(`${stats.date}T12:00:00`)
+        : new Date(stats.date);
+    const dayName = parsedDate.toLocaleDateString(undefined, { weekday: 'long' });
+    const isToday = parsedDate.toDateString() === new Date().toDateString();
 
     // Get friend details
     const topFriendId = stats.topFriends[0]?.uid;
     const topFriend = friendsData.find(f => f.uid === topFriendId);
-    const topFriendName = topFriend?.displayName || 'Unknown';
+    const topFriendName = topFriend?.displayName || 'Solo Explorer 🎒';
     const topFriendTime = stats.topFriends[0]?.timeMs || 0;
 
     // Get top spot
@@ -65,79 +75,118 @@ export default function WrappedModal({ stats, friendsData, onClose, isFestival }
 
     const getBackground = () => {
         if (!isFestival) {
-            return 'linear-gradient(135deg, #1a2a6c, #b21f1f, #fdbb2d)';
+            return 'linear-gradient(135deg, #1a2a6c, #8e1b3e, #24243e)';
         }
 
-        // Festival mode gradients
-        if (slideIndex === 0) return 'linear-gradient(135deg, #FF0080, #7928CA)'; // Intro: Vibrant Pink/Purple
-        if (slideIndex === 1) return 'linear-gradient(135deg, #40E0D0, #FF8C00, #FF0080)'; // Top 5: Multi-color vibe
+        // High-contrast dark-rich festival gradients (meets WCAG AA with white text)
+        if (slideIndex === 0) return 'linear-gradient(135deg, #b5005c, #5b1fa3)';
+        if (slideIndex === 1) return 'linear-gradient(135deg, #0d6b66, #6d28d9, #9d174d)';
 
         const dailyDataLength = activeDays.length;
         
-        // Daily slides
         if (slideIndex >= 2 && slideIndex < 2 + dailyDataLength) {
             const dayGradients = [
-                'linear-gradient(135deg, #00d2ff, #3a7bd5)', // Thursday: Cool Blue
-                'linear-gradient(135deg, #12c2e9, #c471ed, #f64f59)', // Friday: Sunset
-                'linear-gradient(135deg, #f7971e, #ffd200)', // Saturday: Gold/Sun
-                'linear-gradient(135deg, #FC466B, #3F5EFB)', // Sunday: Pink/Blue
+                'linear-gradient(135deg, #0b4f8c, #1e3a8a)', // Thursday
+                'linear-gradient(135deg, #4c1d95, #9d174d)', // Friday
+                'linear-gradient(135deg, #92400e, #b45309)', // Saturday (rich amber, AA contrast)
+                'linear-gradient(135deg, #9f1239, #312e81)', // Sunday
             ];
-            // Match gradient to the actual day of the festival if possible, 
-            // but for now we'll just cycle through them for the active days.
             return dayGradients[(slideIndex - 2) % dayGradients.length];
         }
 
-        // Bestie slide
-        if (slideIndex === 2 + dailyDataLength) return 'linear-gradient(135deg, #ee0979, #ff6a00)'; // Bestie: Hot Pink/Orange
-        
-        // Final Recap
-        return 'linear-gradient(135deg, #0f0c29, #302b63, #24243e)'; // Recap: Deep Space
+        if (slideIndex === 2 + dailyDataLength) return 'linear-gradient(135deg, #9d174d, #9a3412)';
+        return 'linear-gradient(135deg, #0f0c29, #302b63, #24243e)';
     };
 
     return (
-        <div className="modal-overlay" style={{ zIndex: 10000, background: 'black' }} onClick={nextSlide}>
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Festival Wrapped" style={{ background: 'rgba(0,0,0,0.92)' }} onClick={nextSlide}>
             <div className="wrapped-container" style={{
                 maxWidth: '500px',
-                width: '90%',
-                height: 'auto',
+                width: '92%',
                 maxHeight: '90vh',
+                overflowY: 'auto',
+                boxSizing: 'border-box',
                 margin: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'center',
                 alignItems: 'center',
-                padding: '40px 20px',
+                padding: '56px 20px 28px',
                 background: getBackground(),
                 position: 'relative',
                 color: 'white',
                 textAlign: 'center',
                 borderRadius: '20px',
-                transition: 'background 0.8s ease'
+                transition: 'background 0.6s ease'
             }}>
 
                 {/* Progress Bar */}
-                <div style={{ position: 'absolute', top: 10, left: 10, right: 10, display: 'flex', gap: '5px' }}>
+                <div style={{ position: 'absolute', top: 12, left: 12, right: 12, display: 'flex', gap: '5px' }}>
                     {Array.from({ length: totalSlides }).map((_, i) => (
                         <div key={i} style={{
                             flex: 1,
                             height: '4px',
-                            background: 'rgba(255,255,255,0.3)',
+                            background: 'rgba(255,255,255,0.28)',
                             borderRadius: '2px',
                             overflow: 'hidden'
                         }}>
                             <div style={{
-                                width: i < slideIndex ? '100%' : (i === slideIndex ? '100%' : '0%'),
+                                width: i <= slideIndex ? '100%' : '0%',
                                 height: '100%',
                                 background: 'white',
-                                transition: i === slideIndex ? 'width 5s linear' : 'none',
-                                animation: i === slideIndex ? 'fillBar 5s linear' : 'none'
+                                transition: 'width 0.3s ease',
                             }} />
                         </div>
                     ))}
                 </div>
 
-                <button onClick={(e) => { e.stopPropagation(); onClose(); }} style={{ position: 'absolute', top: 20, right: 20, background: 'none', border: 'none', color: 'white', fontSize: '24px', zIndex: 20 }}>
-                    <FaTimes />
+                {slideIndex > 0 && (
+                    <button
+                        type="button"
+                        aria-label="Previous slide"
+                        onClick={prevSlide}
+                        style={{
+                            position: 'absolute',
+                            top: 22,
+                            left: 12,
+                            background: 'rgba(0,0,0,0.35)',
+                            border: 'none',
+                            color: 'white',
+                            width: '44px',
+                            height: '44px',
+                            borderRadius: '50%',
+                            cursor: 'pointer',
+                            zIndex: 20,
+                            fontSize: '1rem',
+                            fontWeight: 700,
+                        }}
+                    >
+                        ←
+                    </button>
+                )}
+
+                <button
+                    type="button"
+                    aria-label="Close Wrapped"
+                    onClick={(e) => { e.stopPropagation(); onClose(); }}
+                    style={{
+                        position: 'absolute',
+                        top: 22,
+                        right: 12,
+                        background: 'rgba(0,0,0,0.35)',
+                        border: 'none',
+                        color: 'white',
+                        width: '44px',
+                        height: '44px',
+                        borderRadius: '50%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        zIndex: 20,
+                    }}
+                >
+                    <FaTimes size={18} />
                 </button>
 
                 {/* FESTIVAL WRAPPED SLIDES */}

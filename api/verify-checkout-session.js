@@ -1,88 +1,76 @@
 import Stripe from 'stripe';
-import admin from 'firebase-admin';
-
-if (!admin.apps.length) {
-    try {
-        if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
-            const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
-            admin.initializeApp({
-                credential: admin.credential.cert(serviceAccount)
-            });
-        } else {
-            admin.initializeApp();
-        }
-    } catch (e) {
-        console.error('Firebase Admin Init Error:', e);
-    }
-}
-
-const db = admin.firestore();
+import {
+    applyPaidCheckoutSession,
+    getDb,
+    verifyFirebaseAuth,
+} from './_lib/firebaseAdmin.js';
 
 export default async (req, res) => {
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
-        return res.status(405).end('Method Not Allowed');
+        return res.status(405).json({ error: 'Method Not Allowed' });
     }
 
-    const { sessionId, purchaseId, userId, sandboxMode } = req.body;
-
-    if (!sessionId || !purchaseId || !userId) {
-        return res.status(400).json({ error: 'Missing parameters' });
+    let authUser;
+    try {
+        authUser = await verifyFirebaseAuth(req);
+    } catch (err) {
+        return res.status(err.statusCode || 401).json({ error: err.message });
     }
 
-    const apiKey = sandboxMode ? process.env.STRIPE_SANDBOX_API : process.env.STRIPE_SECRET_KEY;
+    const { sessionId, purchaseId, sandboxMode } = req.body || {};
+
+    if (!sessionId || typeof sessionId !== 'string') {
+        return res.status(400).json({ error: 'Missing sessionId' });
+    }
+
+    // Only verified admins can verify against Stripe sandbox key
+    const useSandbox = Boolean(sandboxMode && authUser.isAdmin);
+    const apiKey = useSandbox ? process.env.STRIPE_SANDBOX_API : process.env.STRIPE_SECRET_KEY;
+
     if (!apiKey) {
-        console.error('Stripe API Key missing for mode:', sandboxMode ? 'Sandbox' : 'Production');
+        console.error('Stripe API Key missing for mode:', useSandbox ? 'Sandbox' : 'Production');
         return res.status(500).json({ error: 'Configuration Error' });
     }
 
     const stripe = new Stripe(apiKey);
+    const db = getDb();
 
     try {
-        console.log(`Verifying Stripe session: ${sessionId} for purchase: ${purchaseId}`);
         const session = await stripe.checkout.sessions.retrieve(sessionId);
 
-        if (session.payment_status === 'paid') {
-            const tierId = session.metadata.tierId;
-
-            try {
-                // Update user profile in Firestore
-                if (tierId === 'personalise_package') {
-                    await db.collection('users').doc(userId).update({
-                        unlockedPersonalisePackage: true
-                    });
-                } else {
-                    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days from now
-                    const subscriptionEndDate = new Date(expiresAt).toISOString();
-
-                    await db.collection('users').doc(userId).update({
-                        tier: tierId,
-                        subscriptionExpiry: expiresAt,
-                        subscriptionEndDate: subscriptionEndDate,
-                        tier_level: tierId,
-                        tier_expires_at: expiresAt
-                    });
-                }
-
-                // Update purchase record
-                await db.collection('purchases').doc(purchaseId).update({
-                    status: 'completed',
-                    updatedAt: Date.now()
-                });
-
-                console.log(`Stripe session verified and db updated for user ${userId}, tier ${tierId}`);
-            } catch (dbError) {
-                console.warn(`Firestore write failed (likely missing credentials in dev): ${dbError.message}`);
-                // Do not throw, return verified: true so that the client-side fallback can update Firestore instead
-            }
-
-            return res.json({ verified: true, tierId, status: 'completed' });
-        } else {
-            console.log(`Stripe session ${sessionId} is unpaid. Status: ${session.payment_status}`);
-            return res.json({ verified: false, status: session.payment_status });
+        // Verify ownership BEFORE granting anything
+        if (session.metadata?.userId !== authUser.uid && !authUser.isAdmin) {
+            return res.status(403).json({ error: 'Checkout session does not belong to this account' });
         }
+
+        if (session.payment_status === 'paid') {
+            const result = await applyPaidCheckoutSession({
+                db,
+                session,
+                expectedUserId: authUser.isAdmin ? session.metadata?.userId : authUser.uid,
+            });
+            return res.status(200).json(result);
+        }
+
+        // If session expired or failed, clear pending state so user is never stuck
+        if (session.status === 'expired') {
+            await db.collection('users').doc(authUser.uid).update({ isPaymentPending: false });
+            const targetPurchaseId = purchaseId || session.metadata?.purchaseId;
+            if (targetPurchaseId) {
+                await db.collection('purchases').doc(targetPurchaseId).update({
+                    status: 'failed',
+                    updatedAt: Date.now(),
+                }).catch(() => {});
+            }
+        }
+
+        return res.status(200).json({
+            verified: false,
+            status: session.payment_status || session.status,
+        });
     } catch (error) {
         console.error('Verification error:', error);
-        res.status(500).json({ error: 'Internal Server Error' });
+        return res.status(error.statusCode || 500).json({ error: error.message || 'Internal Server Error' });
     }
 };

@@ -6,11 +6,11 @@ import {
     onSnapshot,
     addDoc,
     where,
-    getDocs,
     doc,
     updateDoc
 } from 'firebase/firestore';
 import { db } from '../firebase';
+import { sendPushNotification } from '../utils/apiClient';
 import type { UserData } from '../contexts/AuthContext';
 import { FaComments, FaReply } from 'react-icons/fa';
 import VoteResultsModal from './modals/VoteResultsModal';
@@ -299,20 +299,24 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
         const msgRef = doc(db, 'squads', squadId, 'messages', msg.id);
         
         const currentReaction = msg.reactions?.[userData.uid];
-        let updatedReactions = { ...(msg.reactions || {}) };
+        const isRemoving = Boolean(currentReaction && currentReaction.emoji === emoji);
+        const updatedReactions = { ...(msg.reactions || {}) };
 
-        if (currentReaction && currentReaction.emoji === emoji) {
+        if (isRemoving) {
             delete updatedReactions[userData.uid];
         } else {
             updatedReactions[userData.uid] = {
-                emoji: emoji,
+                emoji,
                 displayName: userData.displayName || 'Squad Member'
             };
         }
 
         try {
+            const { deleteField } = await import('firebase/firestore');
             await updateDoc(msgRef, {
-                reactions: updatedReactions
+                [`reactions.${userData.uid}`]: isRemoving
+                    ? deleteField()
+                    : { emoji, displayName: userData.displayName || 'Squad Member' }
             });
             setActiveMessageForAction(prev => {
                 if (prev && prev.id === msg.id) {
@@ -335,28 +339,22 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const messagesListRef = useRef<HTMLDivElement>(null);
 
+    const lastMsgIdRef = useRef<string | null>(null);
+
     const scrollToMessage = (targetId: string) => {
         const element = document.getElementById(`msg-${targetId}`);
         if (element) {
             element.scrollIntoView({ behavior: 'smooth', block: 'center' });
             const bubble = element.querySelector('.chat-bubble-inner') as HTMLElement;
             if (bubble) {
-                const originalBg = bubble.style.backgroundColor;
-                const originalTransition = bubble.style.transition;
-                
-                bubble.style.transition = 'background-color 0.3s ease';
-                bubble.style.backgroundColor = 'rgba(255, 215, 0, 0.4)'; // Golden highlight flash
-                
-                setTimeout(() => {
-                    bubble.style.transition = 'background-color 0.8s ease';
-                    bubble.style.backgroundColor = originalBg;
-                    setTimeout(() => {
-                        bubble.style.transition = originalTransition;
-                    }, 800);
-                }, 1200);
+                bubble.classList.remove('chat-highlight-flash');
+                void bubble.offsetWidth;
+                bubble.classList.add('chat-highlight-flash');
+                setTimeout(() => bubble.classList.remove('chat-highlight-flash'), 1600);
             }
         } else {
-            alert("Original message is further up. Scroll up and click 'Load more' to view older messages.");
+            // Automatically expand window to find older replied message instead of blocking alert
+            setMessagesToShow(prev => prev + 40);
         }
     };
     const DAY_IN_MS = 24 * 60 * 60 * 1000;
@@ -368,7 +366,6 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
             return;
         }
 
-        // Query messages from the last 7 days
         const sevenDaysAgo = Date.now() - SEVEN_DAYS_MS;
 
         const q = query(
@@ -377,14 +374,21 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
             orderBy('createdAt', 'asc')
         );
 
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const msgs = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            })) as ChatMessage[];
-            setAllMessages(msgs);
-            setLoading(false);
-        });
+        const unsubscribe = onSnapshot(
+            q,
+            (snapshot) => {
+                const msgs = snapshot.docs.map(d => ({
+                    id: d.id,
+                    ...d.data()
+                })) as ChatMessage[];
+                setAllMessages(msgs);
+                setLoading(false);
+            },
+            (err) => {
+                console.error('Squad chat listener error:', err);
+                setLoading(false);
+            }
+        );
 
         return () => unsubscribe();
     }, [squadId]);
@@ -396,17 +400,18 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
             return;
         }
 
-        // Show the last N messages
         const startIndex = Math.max(0, allMessages.length - messagesToShow);
         setDisplayedMessages(allMessages.slice(startIndex));
     }, [allMessages, messagesToShow]);
 
-    // Auto-scroll when new messages arrive (but not when loading more)
+    // Auto-scroll ONLY when a brand-new message arrives at the bottom (still works after "Load more"!)
     useEffect(() => {
-        if ((displayedMessages.length > 0 || activeVote) && messagesToShow === 20) {
+        const latestId = displayedMessages[displayedMessages.length - 1]?.id || null;
+        if (latestId && latestId !== lastMsgIdRef.current) {
+            lastMsgIdRef.current = latestId;
             scrollToBottom();
         }
-    }, [displayedMessages.length, activeVote]);
+    }, [displayedMessages, activeVote]);
 
 
     const scrollToBottom = () => {
@@ -430,37 +435,14 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
         if (e) e.preventDefault();
         if (!newMessage.trim() || !userData || !squadId) return;
 
-        const msgContent = newMessage.trim();
-        setNewMessage(''); // Optimistic clear
+        const msgContent = newMessage.trim().slice(0, 1000);
+        setNewMessage('');
 
         const currentReplyTo = replyToMessage;
         setReplyToMessage(null);
 
         try {
-            // Check hourly limit (resets every calendar hour)
-            if (chatHourlyLimit !== 'Unlimited') {
-                const limitNum = parseInt(chatHourlyLimit, 10);
-                const currentHour = Math.floor(Date.now() / (3600 * 1000));
-                let currentCount = 0;
-
-                if (userData.chatHourStart === currentHour) {
-                    currentCount = userData.chatCountThisHour || 0;
-                }
-
-                if (currentCount >= limitNum) {
-                    alert(`Hourly chat limit reached (${limitNum} messages/hour). Resets next hour!`);
-                    setNewMessage(msgContent); // Restore
-                    return;
-                }
-
-                // Increment hourly count
-                await updateDoc(doc(db, 'users', userData.uid), {
-                    chatHourStart: currentHour,
-                    chatCountThisHour: currentCount + 1
-                });
-            }
-
-            const messageData: any = {
+            const messageData: Record<string, unknown> = {
                 senderId: userData.uid,
                 senderName: userData.displayName || 'Unknown',
                 senderPhotoURL: userData.photoURL || '',
@@ -470,46 +452,30 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
 
             if (currentReplyTo) {
                 messageData.replyToId = currentReplyTo.id;
-                messageData.replyToName = currentReplyTo.senderName;
+                messageData.replyToName = currentReplyTo.senderName || 'Squad Member';
                 messageData.replyToContent = currentReplyTo.content;
             }
 
             await addDoc(collection(db, 'squads', squadId, 'messages'), messageData);
 
-            // --- Send Push Notifications ---
-            try {
-                // Fetch other squad members' tokens
-                const q = query(collection(db, 'users'), where('squadId', '==', squadId));
-                const snap = await getDocs(q);
-                const tokens = snap.docs
-                    .map(d => d.data())
-                    .filter(u => u.uid !== userData.uid && u.fcmToken)
-                    .map(u => u.fcmToken);
-
-                if (tokens.length > 0) {
-                    fetch('/api/send-notification', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            tokens,
-                            title: `New Message from ${userData.displayName?.split(' ')[0]}`,
-                            body: msgContent.length > 50 ? msgContent.substring(0, 47) + '...' : msgContent,
-                            data: {
-                                type: 'chat',
-                                squadId: squadId
-                            }
-                        })
-                    }).catch(err => console.error("Notification API failed:", err));
-                }
-            } catch (e) {
-                console.warn("Could not send push notifications:", e);
-            }
+            // Authenticated server-side push dispatch (respects every member's notificationPrefs)
+            const firstName = (userData.displayName || 'Squadmate').split(' ')[0];
+            sendPushNotification({
+                type: 'squad_chat',
+                squadId,
+                title: `Squad Chat • ${firstName}`,
+                body: msgContent.length > 80 ? msgContent.substring(0, 77) + '...' : msgContent,
+                data: {
+                    squadId,
+                    url: '/?tab=chat',
+                },
+            });
 
             scrollToBottom();
         } catch (error) {
             console.error("Error sending message:", error);
-            alert("Error sending message. Please try again.");
-            setNewMessage(msgContent); // Restore
+            setNewMessage(msgContent);
+            if (currentReplyTo) setReplyToMessage(currentReplyTo);
         }
     };
 
@@ -933,20 +899,24 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                             {/* Yes Button */}
                             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                 <button
+                                    type="button"
+                                    disabled={getVoteCountdownText(activeVote.createdAt) === 'Vote ended'}
                                     onClick={() => onVote?.('yes')}
                                     className="btn"
                                     style={{
                                         width: '100%',
-                                        background: activeVote.votes[userData?.uid || ''] === 'yes' ? 'var(--primary)' : '#333',
-                                        color: activeVote.votes[userData?.uid || ''] === 'yes' ? 'black' : 'white',
+                                        minHeight: '44px',
+                                        background: activeVote.votes[userData?.uid || ''] === 'yes' ? 'var(--secondary)' : '#333',
+                                        color: activeVote.votes[userData?.uid || ''] === 'yes' ? '#000' : '#fff',
                                         padding: '12px',
                                         fontWeight: 'bold',
-                                        border: 'none'
+                                        border: 'none',
+                                        opacity: getVoteCountdownText(activeVote.createdAt) === 'Vote ended' ? 0.5 : 1,
                                     }}
                                 >
-                                    Lets Go
+                                    Let&apos;s Go! 🔥
                                 </button>
-                                <div style={{ fontSize: '0.75rem', textAlign: 'center', opacity: 0.7 }}>
+                                <div style={{ fontSize: '0.78rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                                     {Object.values(activeVote.votes).filter(v => v === 'yes').length} votes
                                 </div>
                             </div>
@@ -954,20 +924,24 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                             {/* No Button */}
                             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                 <button
+                                    type="button"
+                                    disabled={getVoteCountdownText(activeVote.createdAt) === 'Vote ended'}
                                     onClick={() => onVote?.('no')}
                                     className="btn"
                                     style={{
                                         width: '100%',
+                                        minHeight: '44px',
                                         background: activeVote.votes[userData?.uid || ''] === 'no' ? 'var(--error)' : '#333',
-                                        color: activeVote.votes[userData?.uid || ''] === 'no' ? 'white' : 'white',
+                                        color: 'white',
                                         padding: '12px',
                                         fontWeight: 'bold',
-                                        border: 'none'
+                                        border: 'none',
+                                        opacity: getVoteCountdownText(activeVote.createdAt) === 'Vote ended' ? 0.5 : 1,
                                     }}
                                 >
-                                    F*** That
+                                    Pass 👋
                                 </button>
-                                <div style={{ fontSize: '0.75rem', textAlign: 'center', opacity: 0.7 }}>
+                                <div style={{ fontSize: '0.78rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                                     {Object.values(activeVote.votes).filter(v => v === 'no').length} votes
                                 </div>
                             </div>
@@ -979,7 +953,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
             {/* Input Area */}
             <div className="input-area" style={{
                 position: 'fixed',
-                bottom: '74px', // Standard height of bottom nav
+                bottom: 'calc(68px + env(safe-area-inset-bottom, 0px))',
                 left: 0,
                 right: 0,
                 background: '#1e1e1e',

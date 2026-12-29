@@ -39,7 +39,7 @@ export default function StageList({ userData, onSelectStage, showAlert }: StageL
     const [newStageName, setNewStageName] = useState('');
     const [newStageUrl, setNewStageUrl] = useState('');
 
-    const isAdmin = userData?.email?.toLowerCase() === 'z4kbrindle@gmail.com' || userData?.isDev;
+    const isAdmin = Boolean(userData?.isDev);
 
     useEffect(() => {
         loadStages();
@@ -49,16 +49,18 @@ export default function StageList({ userData, onSelectStage, showAlert }: StageL
         try {
             const snap = await getDocs(collection(db, 'whats_on_stages'));
             if (snap.empty) {
-                // Populate default stages
-                const promises = DEFAULT_STAGES.map((stage, index) => 
-                    addDoc(collection(db, 'whats_on_stages'), { ...stage, order: index })
-                );
-                await Promise.all(promises);
-                // Reload after population
-                const newSnap = await getDocs(collection(db, 'whats_on_stages'));
-                const loaded = newSnap.docs.map(d => ({ id: d.id, ...d.data() } as Stage));
-                loaded.sort((a, b) => (a.order || 0) - (b.order || 0));
-                setStages(loaded);
+                if (isAdmin) {
+                    const promises = DEFAULT_STAGES.map((stage, index) =>
+                        addDoc(collection(db, 'whats_on_stages'), { ...stage, order: index })
+                    );
+                    await Promise.all(promises);
+                    const newSnap = await getDocs(collection(db, 'whats_on_stages'));
+                    const loaded = newSnap.docs.map(d => ({ id: d.id, ...d.data() } as Stage));
+                    loaded.sort((a, b) => (a.order || 0) - (b.order || 0));
+                    setStages(loaded);
+                } else {
+                    setStages(DEFAULT_STAGES.map((s, index) => ({ ...s, id: `default-${index}`, order: index })));
+                }
             } else {
                 const loaded = snap.docs.map(d => ({ id: d.id, ...d.data() } as Stage));
                 loaded.sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -194,7 +196,7 @@ export default function StageList({ userData, onSelectStage, showAlert }: StageL
                     <button onClick={() => {
                         setEditingStage(null);
                         setNewStageName('');
-                        setNewStageUrl('/area-logos/default.png');
+                        setNewStageUrl('/logo-main.png');
                         setIsEditing(true);
                     }} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <FaPlus /> Add New Stage

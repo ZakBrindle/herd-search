@@ -33,7 +33,7 @@ export default function StageSchedule({ stage, userData, showAlert, showConfirm,
     const [actStart, setActStart] = useState('');
     const [actEnd, setActEnd] = useState('');
 
-    const isAdmin = userData?.email?.toLowerCase() === 'z4kbrindle@gmail.com' || userData?.isDev;
+    const isAdmin = Boolean(userData?.isDev);
 
     useEffect(() => {
         loadSchedule();
@@ -58,15 +58,18 @@ export default function StageSchedule({ stage, userData, showAlert, showConfirm,
     };
 
     const handleSaveAct = async () => {
-        if (!actName || !actStart || !actEnd) return showAlert("Please fill in all fields");
+        if (!actName.trim() || !actStart || !actEnd) return showAlert("Please fill in all fields");
+        if (timeToMinutes(actEnd) <= timeToMinutes(actStart)) {
+            return showAlert("End time must be after start time.");
+        }
         
         let newActs = [...acts];
         if (editingAct) {
-            newActs = newActs.map(a => a.id === editingAct.id ? { ...a, name: actName, startTime: actStart, endTime: actEnd, day: selectedDay } : a);
+            newActs = newActs.map(a => a.id === editingAct.id ? { ...a, name: actName.trim(), startTime: actStart, endTime: actEnd, day: selectedDay } : a);
         } else {
             newActs.push({
                 id: Date.now().toString(),
-                name: actName,
+                name: actName.trim(),
                 startTime: actStart,
                 endTime: actEnd,
                 day: selectedDay
@@ -88,18 +91,23 @@ export default function StageSchedule({ stage, userData, showAlert, showConfirm,
         }
     };
 
-    const handleDeleteAct = async (actId: string) => {
-        if (confirm("Delete this act?")) {
-            const newActs = acts.filter(a => a.id !== actId);
-            try {
-                await setDoc(doc(db, 'whats_on_schedules', stage.id), { acts: newActs }, { merge: true });
-                setActs(newActs);
-                showAlert("Act deleted");
-            } catch (e) {
-                console.error("Error deleting act", e);
-                showAlert("Failed to delete act");
-            }
-        }
+    const handleDeleteAct = (actId: string) => {
+        showConfirm(
+            "Delete this act from the stage timetable?",
+            async () => {
+                const newActs = acts.filter(a => a.id !== actId);
+                try {
+                    await setDoc(doc(db, 'whats_on_schedules', stage.id), { acts: newActs }, { merge: true });
+                    setActs(newActs);
+                    showAlert("Act deleted");
+                } catch (e) {
+                    console.error("Error deleting act", e);
+                    showAlert("Failed to delete act");
+                }
+            },
+            "Delete",
+            "Cancel"
+        );
     };
 
     const generateTimeSlots = (day: Day) => {
@@ -127,41 +135,44 @@ export default function StageSchedule({ stage, userData, showAlert, showConfirm,
     };
 
     const copyToMySchedule = async (act: Act) => {
-        const key = `${act.day}-${act.startTime}`; // Use start time as the 30-min key
-        
-        const performCopy = async () => {
-            try {
-                const userDoc = await getDoc(doc(db, 'users', userData.uid));
-                const mySchedule = userDoc.exists() ? (userDoc.data().schedule || {}) : {};
+        const key = `${act.day}-${act.startTime}`;
+        try {
+            const userDoc = await getDoc(doc(db, 'users', userData.uid));
+            const mySchedule = userDoc.exists() ? (userDoc.data().schedule || {}) : {};
+            const existingItem = mySchedule[key];
 
-                mySchedule[key] = { 
-                    day: act.day, 
-                    time: act.startTime, 
-                    stage: stage.name, 
-                    performer: act.name 
-                };
+            const performCopy = async () => {
+                try {
+                    const updatedSchedule = {
+                        ...mySchedule,
+                        [key]: {
+                            day: act.day,
+                            time: act.startTime,
+                            stage: stage.name,
+                            performer: act.name,
+                        },
+                    };
+                    await setDoc(doc(db, 'users', userData.uid), { schedule: updatedSchedule }, { merge: true });
+                    showAlert(`Copied ${act.name} to your schedule!`);
+                } catch (e) {
+                    console.error("Error copying schedule", e);
+                    showAlert("Failed to copy to schedule");
+                }
+            };
 
-                await setDoc(doc(db, 'users', userData.uid), { schedule: mySchedule }, { merge: true });
-                showAlert(`Copied ${act.name} to your schedule!`);
-            } catch (e) {
-                console.error("Error copying schedule", e);
-                showAlert("Failed to copy to schedule");
+            if (existingItem) {
+                showConfirm(
+                    `You already have "${existingItem.performer}" scheduled at ${act.startTime}. Which would you like to keep?`,
+                    performCopy,
+                    `Keep ${act.name}`,
+                    `Keep ${existingItem.performer}`
+                );
+            } else {
+                await performCopy();
             }
-        };
-
-        const userDoc = await getDoc(doc(db, 'users', userData.uid));
-        const mySchedule = userDoc.exists() ? (userDoc.data().schedule || {}) : {};
-        const existingItem = mySchedule[key];
-
-        if (existingItem) {
-            showConfirm(
-                `You already have "${existingItem.performer}" scheduled at ${act.startTime}. Which would you like to keep?`,
-                performCopy,
-                `Keep ${act.name}`,
-                `Keep ${existingItem.performer}`
-            );
-        } else {
-            performCopy();
+        } catch (e) {
+            console.error("Error reading schedule before copy", e);
+            showAlert("Failed to copy to schedule");
         }
     };
 
@@ -174,53 +185,59 @@ export default function StageSchedule({ stage, userData, showAlert, showConfirm,
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#121212', overflowY: 'auto', paddingBottom: '100px' }}>
+            {/* Compact Sticky Navigation + Day Tabs */}
             <div style={{ 
                 position: 'sticky', 
                 top: 0, 
                 zIndex: 10, 
-                background: 'rgba(18,18,18,0.95)',
-                padding: '1rem',
+                background: 'rgba(18,18,18,0.96)',
+                backdropFilter: 'blur(8px)',
+                padding: '0.75rem 1rem',
                 borderBottom: '1px solid #333'
             }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
-                    <button onClick={onBack} className="btn icon-button" style={{ color: 'var(--primary)', background: 'transparent' }}>
-                        <FaArrowLeft size={20} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                    <button type="button" aria-label="Back to stages" onClick={onBack} className="btn icon-button" style={{ color: 'var(--primary)', background: 'rgba(255,255,255,0.06)', width: '44px', height: '44px' }}>
+                        <FaArrowLeft size={18} />
                     </button>
-                    <h2 style={{ margin: 0, flex: 1, textAlign: 'center' }}>{stage.name}</h2>
-                    <div style={{ width: '40px' }} /> {/* Spacer */}
+                    <h2 style={{ margin: 0, flex: 1, textAlign: 'center', fontSize: '1.2rem' }}>{stage.name}</h2>
+                    <div style={{ width: '44px' }} />
                 </div>
-                
-                <div style={{ 
-                    width: '100%', 
-                    height: '180px', 
-                    backgroundImage: `url("${stage.imageUrl}")`, 
-                    backgroundSize: 'contain', 
-                    backgroundRepeat: 'no-repeat',
-                    backgroundPosition: 'center',
-                    borderRadius: '12px',
-                    marginBottom: '1rem',
-                    backgroundColor: 'rgba(255,255,255,0.03)'
-                }} />
 
-                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
+                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
                     {DAYS.map(day => (
                         <button
+                            type="button"
                             key={day}
                             onClick={() => setSelectedDay(day)}
                             className="btn"
                             style={{
                                 flex: 1,
-                                minWidth: '80px',
+                                minWidth: '72px',
+                                minHeight: '40px',
                                 padding: '8px',
-                                background: selectedDay === day ? 'var(--primary)' : '#333',
-                                color: selectedDay === day ? 'black' : 'white',
-                                fontWeight: selectedDay === day ? 'bold' : 'normal'
+                                background: selectedDay === day ? 'var(--primary)' : '#2a2a2a',
+                                color: selectedDay === day ? '#000' : '#fff',
+                                fontWeight: selectedDay === day ? 700 : 500
                             }}
                         >
                             {day.substring(0, 3)}
                         </button>
                     ))}
                 </div>
+            </div>
+
+            {/* Scrollable Stage Banner (no longer blocks half the viewport while scrolling) */}
+            <div style={{ padding: '0.75rem 1rem 0' }}>
+                <div style={{ 
+                    width: '100%', 
+                    height: '130px', 
+                    backgroundImage: `url("${stage.imageUrl}")`, 
+                    backgroundSize: 'contain', 
+                    backgroundRepeat: 'no-repeat',
+                    backgroundPosition: 'center',
+                    borderRadius: '12px',
+                    backgroundColor: 'rgba(255,255,255,0.03)'
+                }} />
             </div>
 
             <div style={{ padding: '1rem' }}>
@@ -324,12 +341,14 @@ export default function StageSchedule({ stage, userData, showAlert, showConfirm,
                                         <div style={{ fontSize: '0.75rem', color: '#ccc' }}>
                                             {act.startTime} - {act.endTime}
                                         </div>
-                                        {isAdmin && height > 60 && (
+                                        {isAdmin && height >= 40 && (
                                             <div style={{ display: 'flex', gap: '8px', marginTop: 'auto', justifyContent: 'flex-end' }}>
                                                 <button 
+                                                    type="button"
+                                                    aria-label={`Delete ${act.name}`}
                                                     onClick={(e) => { e.stopPropagation(); handleDeleteAct(act.id); }}
                                                     className="btn icon-button"
-                                                    style={{ color: 'var(--error)', padding: '4px' }}
+                                                    style={{ color: 'var(--error)', padding: '6px' }}
                                                 >
                                                     <FaTrash size={12} />
                                                 </button>
