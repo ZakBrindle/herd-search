@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
     collection,
     query,
@@ -13,7 +13,7 @@ import { db } from '../firebase';
 import { sendPushNotification } from '../utils/apiClient';
 import { getAvatarUrl } from '../utils/userUtils';
 import type { UserData } from '../contexts/AuthContext';
-import { FaComments, FaReply } from 'react-icons/fa';
+import { FaBan, FaComments, FaFlag, FaReply } from 'react-icons/fa';
 import VoteResultsModal from './modals/VoteResultsModal';
 
 const getPartyhatImg = (skin?: string): string => {
@@ -74,6 +74,9 @@ interface ChatTabProps {
     onSelectMemberByUid?: (uid: string) => void;
     squadMembers?: UserData[];
     chatHourlyLimit?: string;
+    blockedUids?: string[];
+    onReportMessage?: (msg: { id: string; senderId: string; senderName: string; content: string }) => void;
+    onBlockSender?: (uid: string, name: string) => void;
 }
 
 const getVoteCountdownText = (createdAt: number): string => {
@@ -92,7 +95,7 @@ const getVoteCountdownText = (createdAt: number): string => {
     }
 };
 
-export default function ChatTab({ userData, squadId, activeVote, onVote, onSelectMemberByUid, squadMembers = [], chatHourlyLimit = '10' }: ChatTabProps) {
+export default function ChatTab({ userData, squadId, activeVote, onVote, onSelectMemberByUid, squadMembers = [], chatHourlyLimit = '10', blockedUids, onReportMessage, onBlockSender }: ChatTabProps) {
     const [nowTime, setNowTime] = useState(Date.now());
     const [selectedVoteResultMsg, setSelectedVoteResultMsg] = useState<ChatMessage | null>(null);
     const [voteTimerTick, setVoteTimerTick] = useState(0);
@@ -330,7 +333,9 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
         }
     };
 
-    const [allMessages, setAllMessages] = useState<ChatMessage[]>([]);
+    const [loadedMessages, setAllMessages] = useState<ChatMessage[]>([]);
+    // Someone who was blocked and removed can still have older messages in this squad
+    const allMessages = useMemo(() => loadedMessages.filter(m => !blockedUids?.includes(m.senderId)), [loadedMessages, blockedUids]);
     const [displayedMessages, setDisplayedMessages] = useState<ChatMessage[]>([]);
     const [messagesToShow, setMessagesToShow] = useState(20);
     const [newMessage, setNewMessage] = useState('');
@@ -1221,6 +1226,32 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                             >
                                 <FaReply /> Reply
                             </button>
+                            {activeMessageForAction.senderId !== userData?.uid && (
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary"
+                                        style={{ flex: 1, minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                                        onClick={() => {
+                                            onReportMessage?.(activeMessageForAction);
+                                            setActiveMessageForAction(null);
+                                        }}
+                                    >
+                                        <FaFlag /> Report
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary"
+                                        style={{ flex: 1, minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: '#ff6b7a' }}
+                                        onClick={() => {
+                                            onBlockSender?.(activeMessageForAction.senderId, activeMessageForAction.senderName);
+                                            setActiveMessageForAction(null);
+                                        }}
+                                    >
+                                        <FaBan /> Block
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>

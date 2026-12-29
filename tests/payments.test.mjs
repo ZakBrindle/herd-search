@@ -1,7 +1,7 @@
 // Run with: npm run test:backend (starts the Firestore emulator)
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { THIRTY_DAYS_MS as MONTH, applyPaidCheckoutSession, getDb, getFirebaseAdmin } from '../api/_lib/firebaseAdmin.js';
+import { ADMIN_UIDS, THIRTY_DAYS_MS as MONTH, applyPaidCheckoutSession, getDb, getFirebaseAdmin } from '../api/_lib/firebaseAdmin.js';
 import { sha256 } from '../api/_lib/googlePlay.js';
 import { redeemPlayPurchase } from '../api/verify-play-purchase.js';
 import restorePurchases from '../api/restore-purchases.js';
@@ -222,4 +222,102 @@ test('API: the Android app can call it, other sites cannot, and admin-only plans
     const other = await call(createCheckout, '', {}, { method: 'OPTIONS', origin: 'https://evil.test' });
     assert.equal(other.headers['access-control-allow-origin'], undefined);
     assert.equal((await call(createCheckout, 'ann', { tierId: 'dev_tier_test' })).status, 403);
+});
+
+async function annAndBob({ leader = 'ann' } = {}) {
+    await makeUser('ann', { friends: ['bob'], squadId: 's1', squadOwnerId: leader });
+    await makeUser('bob', { friends: ['ann'], squadId: 's1', squadOwnerId: leader });
+    await makeUser('cat', { squadId: 's1', squadOwnerId: leader });
+    await db.doc('squads/s1').set({ ownerId: leader, members: ['ann', 'bob', 'cat'] });
+    await db.doc('squads/s1/messages/m1').set({ senderId: 'bob', senderName: 'bob', content: 'something nasty', createdAt: Date.now() });
+    await db.doc('friendRequests/f1').set({ from: 'bob', to: 'ann', status: 'pending' });
+    await db.doc('squadInvites/i1').set({ from: 'ann', to: 'bob', squadId: 's1', status: 'pending' });
+    await db.doc('friendRequests/other').set({ from: 'bob', to: 'cat', status: 'pending' });
+}
+const act = (uid, action, body = {}) => call(squadActions, uid, { action, ...body });
+
+test('Block: a leader ends the friendship, clears requests and removes the person', async () => {
+    await annAndBob();
+    const r = await act('ann', 'blockUser', { targetUid: 'bob' });
+    assert.deepEqual([r.status, r.body], [200, { ok: true, leftSquad: false }]);
+    const [ann, bob] = [await user('ann'), await user('bob')];
+    assert.deepEqual([ann.friends, bob.friends], [[], []]);
+    assert.equal(ann.squadId, 's1');
+    assert.notEqual(bob.squadId, 's1');
+    assert.equal(bob.squadOwnerId, 'bob');
+    assert.deepEqual((await db.doc('squads/s1').get()).data().members, ['ann', 'cat']);
+    assert.deepEqual((await db.doc(`squads/${bob.squadId}`).get()).data().members, ['bob']);
+    assert.equal((await db.doc('friendRequests/f1').get()).exists, false);
+    assert.equal((await db.doc('squadInvites/i1').get()).exists, false);
+    assert.equal((await db.doc('friendRequests/other').get()).exists, true);
+});
+
+test('Block: someone who does not lead the squad leaves it, and the squad carries on', async () => {
+    for (const leader of ['bob', 'cat']) {
+        await annAndBob({ leader });
+        const r = await act('ann', 'blockUser', { targetUid: 'bob' });
+        assert.equal(r.body.leftSquad, true, JSON.stringify(r.body));
+        assert.deepEqual((await db.doc('squads/s1').get()).data().members, ['bob', 'cat']);
+        assert.equal((await user('ann')).squadOwnerId, 'ann');
+        assert.equal((await user('bob')).squadId, 's1');
+    }
+});
+
+test('Block: neither side can get back in touch until it is lifted', async () => {
+    await annAndBob();
+    await db.doc('users/ann').update({ tier: 'festival', subscriptionExpiry: Date.now() + MONTH });
+    await act('ann', 'blockUser', { targetUid: 'bob' });
+    await db.doc('friendRequests/x').set({ from: 'bob', to: 'ann', status: 'pending' });
+    await db.doc('friendRequests/y').set({ from: 'ann', to: 'bob', status: 'pending' });
+    await db.doc('squadInvites/z').set({ from: 'ann', to: 'bob', squadId: 's1', status: 'pending' });
+    await db.doc('squadJoinRequests/j').set({ from: 'bob', to: 'ann', squadId: 's1', status: 'pending' });
+    const tries = () => Promise.all([
+        act('ann', 'acceptFriendRequest', { requestId: 'x' }), act('bob', 'acceptFriendRequest', { requestId: 'y' }),
+        act('bob', 'acceptSquadInvite', { inviteId: 'z' }), act('ann', 'acceptSquadJoinRequest', { requestId: 'j' }),
+    ]);
+    assert.deepEqual((await tries()).map((r) => r.status), [409, 409, 409, 409]);
+    assert.deepEqual((await user('ann')).friends, []);
+    assert.equal((await act('bob', 'unblockUser', { targetUid: 'ann' })).status, 200); // only lifts Bob's own block, which he has not made
+    assert.equal((await act('ann', 'acceptFriendRequest', { requestId: 'x' })).status, 409);
+    await act('ann', 'unblockUser', { targetUid: 'bob' });
+    assert.equal((await act('ann', 'acceptFriendRequest', { requestId: 'x' })).status, 200);
+    assert.equal((await act('bob', 'acceptSquadInvite', { inviteId: 'z' })).status, 200);
+});
+
+test('Block: bad targets are refused', async () => {
+    await annAndBob();
+    for (const targetUid of ['ann', '', 'a/b', undefined, 7]) assert.equal((await act('ann', 'blockUser', { targetUid })).status, 400);
+    assert.equal((await act('ann', 'blockUser', { targetUid: 'nobody' })).status, 404);
+});
+
+test('Report: keeps the real message, and only people in the squad can report it', async () => {
+    await annAndBob();
+    await makeUser('dave');
+    const body = { squadId: 's1', messageId: 'm1', reason: 'harassment', targetUid: 'cat', messageContent: 'made up' };
+    assert.equal((await act('dave', 'reportUser', body)).status, 403);
+    assert.equal((await act('bob', 'reportUser', body)).status, 400);
+    assert.equal((await act('ann', 'reportUser', { ...body, reason: 'nope' })).status, 400);
+    assert.equal((await act('ann', 'reportUser', body)).status, 200);
+    const [report] = (await db.collection('reports').get()).docs.map((d) => d.data());
+    assert.deepEqual([report.reportedUid, report.messageContent, report.status], ['bob', 'something nasty', 'open']);
+});
+
+test('Report: a person can be reported, up to ten times a day', async () => {
+    await annAndBob();
+    const send = () => act('ann', 'reportUser', { targetUid: 'bob', reason: 'spam', details: 'x'.repeat(5000) });
+    for (let i = 0; i < 10; i++) assert.equal((await send()).status, 200);
+    assert.equal((await send()).status, 429);
+    assert.equal((await db.collection('reports').limit(1).get()).docs[0].data().details.length, 1000);
+});
+
+test('Report: only an admin can close one and take the message down', async () => {
+    await annAndBob();
+    await db.doc('squads/s1/messages/m2').set({ senderId: 'cat', content: 'stop', replyToId: 'm1', replyToContent: 'something nasty', createdAt: Date.now() });
+    await act('ann', 'reportUser', { squadId: 's1', messageId: 'm1', reason: 'hate' });
+    const { ref } = (await db.collection('reports').get()).docs[0];
+    assert.equal((await act('ann', 'resolveReport', { reportId: ref.id, removeMessage: true })).status, 403);
+    assert.equal((await act(ADMIN_UIDS[0], 'resolveReport', { reportId: ref.id, removeMessage: true })).status, 200);
+    assert.equal((await db.doc('squads/s1/messages/m1').get()).exists, false);
+    assert.equal((await db.doc('squads/s1/messages/m2').get()).data().replyToContent, 'Message removed');
+    assert.deepEqual([(await ref.get()).data().status, (await ref.get()).data().outcome], ['closed', 'message_removed']);
 });

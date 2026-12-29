@@ -1,4 +1,4 @@
-# Play listing and review answers for version 1.2.0
+# Play listing and review answers for version 1.3.0
 
 ## Short description (80 max)
 
@@ -41,7 +41,7 @@ PASSES
 Squad leaders buy a one-time pass that lasts 30 days. It does not renew and there is no subscription. Coming back next year? Just buy another pass.
 
 PRIVACY
-Only friends and squad members you accept can see your location. You can delete your account and data in the app at any time.
+Only friends and squad members you accept can see your location. You can block or report anyone from their profile or their chat messages. You can delete your account and data in the app at any time.
 
 Using GPS for long periods drains your battery, so bring a power bank.
 
@@ -66,7 +66,8 @@ Instructions:
 1. On the first screen tap "Sign in with email" and enter the details above. No code or second step is needed.
 2. Map: tap "Check In" and choose a place. GPS is optional, and the app works away from the festival site.
 3. The demo account is already in a squad, so Chat, voting (map menu > "Vote We Go") and What's On can be opened straight away.
-4. Purchases: Profile > "Upgrade Plan". Account deletion: Profile > "Delete Account".
+4. Report and block: Chat > tap a message from someone else > "Report" or "Block". Also on each person's profile. Blocked people: Profile > "Blocked People".
+5. Purchases: Profile > "Upgrade Plan". Account deletion: Profile > "Delete Account".
 
 The demo account needs an active Standard pass and a second account in its squad.
 
@@ -77,7 +78,7 @@ Collected, linked to the user, encrypted in transit, deletable by the user:
 - Approximate and precise location (optional; app functionality)
 - Messages (squad chat, support messages)
 - Purchase history
-- Other user content (schedules, votes, friends and squads)
+- Other user content (schedules, votes, friends and squads, block lists, reports about people or messages)
 - Device ID for notifications (Firebase token, optional)
 
 Not sold and not used for advertising. No ads.
@@ -88,6 +89,7 @@ Website: https://www.herd-search.com
 ## Content rating
 
 People interact, share location with each other and can buy digital goods: answer yes to all three.
+From 1.3.0 people can block others and report people and messages: answer yes to both. Chat is not moderated before it is sent.
 The vote button reads "F*** That" (censored), so declare mild or censored language.
 
 ## One-time products

@@ -85,3 +85,32 @@ test('purchases: own only, no unverified email claims, no forged receipts', asyn
     await assertFails(getDoc(doc(as('ann'), 'play_purchases/x')));
     await assertFails(getDoc(doc(as('ann'), 'stripe_sessions/x')));
 });
+
+test('a block stops new requests both ways, and only the blocker can see it', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'blocks/bob_mallory'), { blocker: 'bob', blocked: 'mallory', blockedName: 'mallory' }));
+    const request = (from, to, extra = {}) => ({ from, to, status: 'pending', createdAt: 1, ...extra });
+    for (const c of ['friendRequests', 'squadJoinRequests']) {
+        await assertFails(addDoc(collection(as('mallory'), c), request('mallory', 'bob')));
+        await assertFails(addDoc(collection(as('bob'), c), request('bob', 'mallory')));
+        await assertSucceeds(addDoc(collection(as('mallory'), c), request('mallory', 'ann')));
+    }
+    await assertFails(addDoc(collection(as('mallory'), 'squadInvites'), request('mallory', 'bob', { squadId: 'sm' })));
+    await assertSucceeds(addDoc(collection(as('mallory'), 'squadInvites'), request('mallory', 'ann', { squadId: 'sm' })));
+
+    const mine = (uid) => query(collection(as(uid), 'blocks'), where('blocker', '==', uid));
+    await assertSucceeds(getDocs(mine('bob')));
+    await assertFails(getDoc(doc(as('mallory'), 'blocks/bob_mallory')));
+    await assertFails(getDocs(query(collection(as('mallory'), 'blocks'), where('blocked', '==', 'mallory'))));
+    await assertFails(deleteDoc(doc(as('mallory'), 'blocks/bob_mallory')));
+    await assertFails(setDoc(doc(as('mallory'), 'blocks/mallory_ann'), { blocker: 'mallory', blocked: 'ann' }));
+});
+
+test('reports are for admins only', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'reports/r1'), { reporterUid: 'ann', reportedUid: 'bob', status: 'open' }));
+    for (const uid of ['ann', 'bob']) {
+        await assertFails(getDoc(doc(as(uid), 'reports/r1')));
+        await assertFails(updateDoc(doc(as(uid), 'reports/r1'), { status: 'closed' }));
+    }
+    await assertFails(addDoc(collection(as('ann'), 'reports'), { reporterUid: 'ann' }));
+    await assertSucceeds(getDoc(doc(as('bUNLX0K2L7b4pROkz4LR2JUXsjn2'), 'reports/r1')));
+});

@@ -55,6 +55,8 @@ import PaymentResultModal from './components/modals/PaymentResultModal';
 import QRCode from 'react-qr-code';
 import { Html5Qrcode } from 'html5-qrcode';
 import ChatTab from './components/ChatTab';
+import SafetyModal, { type SafetyTarget } from './components/modals/SafetyModal';
+import BlockedPeople, { type BlockedPerson } from './components/BlockedPeople';
 import PersonaliseModal from './components/modals/PersonaliseModal';
 import { BASIC_COLORS, PREMIUM_COLORS, AVATAR_EFFECTS } from './constants/avatarConstants';
 import WrappedModal from './components/modals/WrappedModal';
@@ -260,6 +262,8 @@ export default function App() {
   const [incomingSquadInvites, setIncomingSquadInvites] = useState<DocumentData[]>([]);
   const [outgoingSquadInvites, setOutgoingSquadInvites] = useState<DocumentData[]>([]);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<DocumentData[]>([]);
+  const [blockedPeople, setBlockedPeople] = useState<BlockedPerson[]>([]);
+  const [safety, setSafety] = useState<{ view: 'report' | 'block'; target: SafetyTarget } | null>(null);
   const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<DocumentData[]>([]);
   const [alsoInviteToSquad, setAlsoInviteToSquad] = useState(false);
   const [incomingSquadJoinRequests, setIncomingSquadJoinRequests] = useState<DocumentData[]>([]);
@@ -3242,6 +3246,29 @@ export default function App() {
     return () => { unsubIn(); unsubOut(); unsubFreqIn(); unsubFreqOut(); unsubJoinIn(); };
   }, [currentUser?.uid]);
 
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    return onSnapshot(
+      query(collection(db, "blocks"), where("blocker", "==", currentUser.uid)),
+      (snapshot) => setBlockedPeople(snapshot.docs.map(d => d.data() as BlockedPerson)),
+      (err) => console.error("Blocked people listener error:", err)
+    );
+  }, [currentUser?.uid]);
+
+  const blockedUids = useMemo(() => blockedPeople.map(p => p.blocked), [blockedPeople]);
+
+  const safeName = (uid: string) => {
+    const name = getDisplayNameByUid(uid);
+    return !name || name === uid ? 'this person' : name;
+  };
+
+  // Closes whatever is open first, so the dialog is never hidden behind another one
+  const openSafety = (view: 'report' | 'block', target: SafetyTarget) => {
+    setSelectedMember(null);
+    setActiveModal(null);
+    setSafety({ view, target });
+  };
+
   const hasAvailableSquadInvites = (): boolean => {
     if (!userData || !userData.squadId) return false;
     if (userData.uid !== userData.squadOwnerId) return false;
@@ -5723,6 +5750,7 @@ export default function App() {
                           <div style={{ fontSize: '0.75rem', color: '#aaa', marginTop: '2px' }}>
                             Friend request pending • Squad invite pending
                           </div>
+                          <button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: '8px' }}>
@@ -5736,6 +5764,7 @@ export default function App() {
                   <div key={req.id} className="card">
                     <div>
                       <strong>{getDisplayNameByUid(req.from)}</strong> wants to be friends.
+                      <br /><button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
                     </div>
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <button onClick={() => handleAcceptFriendRequest(req)} className="btn btn-primary" style={{ padding: '4px 8px' }}>✔</button>
@@ -5749,6 +5778,7 @@ export default function App() {
                 <div key={req.id} className="card" style={{ borderLeft: '4px solid var(--secondary)' }}>
                   <div>
                     <strong>{getDisplayNameByUid(req.from)}</strong> wants to join your squad.
+                    <br /><button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
                   </div>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <button onClick={() => handleAcceptSquadJoinRequest(req)} className="btn btn-primary" style={{ padding: '4px 8px' }}>✔</button>
@@ -5761,6 +5791,7 @@ export default function App() {
                 <div key={invite.id} className="card">
                   <div>
                     <strong>{getDisplayNameByUid(invite.from)}</strong> invited you to their squad.
+                    <br /><button type="button" onClick={() => openSafety('block', { uid: invite.from, name: safeName(invite.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
                   </div>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <button onClick={() => handleAcceptSquadInvite(invite)} className="btn btn-primary" style={{ padding: '4px 8px' }}>✔</button>
@@ -7142,6 +7173,8 @@ export default function App() {
                 <span>💬</span> Contact Support
               </button>
 
+              <BlockedPeople people={blockedPeople} onMessage={showAlert} />
+
               {/* Admin Only: View All Tickets */}
               {userData?.isDev && (
                 <>
@@ -7150,7 +7183,7 @@ export default function App() {
                     className="btn btn-secondary w-full"
                     style={{ marginBottom: '1rem', border: '1px solid var(--primary)', color: 'var(--primary)' }}
                   >
-                    <span>🛡️</span> Manage Support Tickets
+                    <span>🛡️</span> Reports & Support Tickets
                   </button>
 
                 </>
@@ -7287,6 +7320,13 @@ export default function App() {
           onSelectMemberByUid={handleSelectMemberByUid}
           squadMembers={squadMembersData}
           chatHourlyLimit={chatHourlyLimit}
+          blockedUids={blockedUids}
+          onReportMessage={(msg) => userData.squadId && openSafety('report', {
+            uid: msg.senderId,
+            name: msg.senderName,
+            message: { id: msg.id, squadId: userData.squadId, content: msg.content },
+          })}
+          onBlockSender={(uid, name) => openSafety('block', { uid, name })}
         />
       );
     }
@@ -8065,6 +8105,23 @@ export default function App() {
                   </button>
                 )}
 
+                {/* Report or block */}
+                {selectedMember.uid !== userData?.uid && (
+                  <div style={{ display: 'flex', gap: '10px', margin: '0.5rem 0' }}>
+                    {(['report', 'block'] as const).map(view => (
+                      <button
+                        key={view}
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ flex: 1, minHeight: '44px', color: view === 'block' ? '#ff6b7a' : undefined }}
+                        onClick={() => openSafety(view, { uid: selectedMember.uid, name: selectedMember.displayName || 'this person' })}
+                      >
+                        {view === 'report' ? 'Report' : 'Block'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {/* Leave or Disband Squad */}
                 {selectedMember.uid === userData?.uid && userData?.squadId && (
                   (userData.squadOwnerId && userData.squadOwnerId !== userData.uid) ||
@@ -8078,6 +8135,17 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {safety && (
+        <SafetyModal
+          target={safety.target}
+          initialView={safety.view}
+          alreadyBlocked={blockedUids.includes(safety.target.uid)}
+          sharedSquad={!squadData?.members?.includes(safety.target.uid) ? 'none' : squadData.ownerId === userData?.uid ? 'leader' : 'member'}
+          onClose={() => setSafety(null)}
+          onDone={(message) => { setSafety(null); showAlert(message); }}
+        />
       )}
 
       {activeModal === 'settings' && isZakDev && currentUser && (
@@ -8512,6 +8580,7 @@ export default function App() {
                             Decline
                           </button>
                         </div>
+                        <button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer', marginTop: '8px' }}>Block or report</button>
                       </div>
                     );
                   })}

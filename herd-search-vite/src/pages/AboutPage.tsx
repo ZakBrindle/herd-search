@@ -98,7 +98,7 @@ export default function AboutPage() {
 
                 <div style={{ marginTop: '3rem', textAlign: 'center', color: '#666', fontSize: '0.8rem' }}>
                     <p>Herd Search &copy; 2026</p>
-                    <p>Version 1.2.0</p>
+                    <p>Version 1.3.0</p>
                     <p>
                         Kendal Calling map drawn using data &copy;{' '}
                         <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>OpenStreetMap contributors</a>

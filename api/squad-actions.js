@@ -1,5 +1,7 @@
 import { TIER_LIMITS, getDb, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
 import { handleCors } from './_lib/http.js';
+import { blockRef, blockUser, findBlocks, httpError, reportUser, resolveReport } from './_lib/safety.js';
+import { dispatchPushToUsers } from './send-notification.js';
 
 function isActiveSub(userData) {
     if (!userData) return false;
@@ -97,6 +99,9 @@ export default async (req, res) => {
                     }
 
                     const fromUid = reqData.from;
+                    if ((await findBlocks(tx, db, authUser.uid, [fromUid])).any) {
+                        throw httpError(409, 'This friend request is no longer active');
+                    }
                     tx.update(db.collection('users').doc(authUser.uid), {
                         friends: FieldValue.arrayUnion(fromUid),
                     });
@@ -176,6 +181,11 @@ export default async (req, res) => {
                         const err = new Error('This squad is already full for its current plan.');
                         err.statusCode = 409;
                         throw err;
+                    }
+
+                    const blocks = await findBlocks(tx, db, authUser.uid, currentMembers);
+                    if (blocks.any) {
+                        throw httpError(409, blocks.byMe ? 'Someone you have blocked is in this squad.' : 'You cannot join this squad.');
                     }
 
                     const meRef = db.collection('users').doc(authUser.uid);
@@ -273,6 +283,10 @@ export default async (req, res) => {
                         const err = new Error('Your squad is full. Upgrade your plan to add more friends.');
                         err.statusCode = 409;
                         throw err;
+                    }
+
+                    if ((await findBlocks(tx, db, requesterUid, currentMembers)).any) {
+                        throw httpError(409, 'This person cannot join your squad.');
                     }
 
                     const requesterRef = db.collection('users').doc(requesterUid);
@@ -469,12 +483,50 @@ export default async (req, res) => {
                 return res.status(200).json({ ok: true });
             }
 
+            case 'blockUser': {
+                const result = await blockUser(db, FieldValue, authUser.uid, payload.targetUid);
+                return res.status(200).json({ ok: true, ...result });
+            }
+
+            case 'unblockUser': {
+                const { targetUid } = payload;
+                if (typeof targetUid !== 'string' || !targetUid || targetUid.includes('/')) {
+                    throw httpError(400, 'Invalid targetUid');
+                }
+                await blockRef(db, authUser.uid, targetUid).delete();
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'reportUser': {
+                const { admins } = await reportUser(db, authUser.uid, payload);
+                // The report is saved either way, so a failed alert must not look like a failed report
+                await dispatchPushToUsers({
+                    db,
+                    messaging: admin.messaging(),
+                    recipientUids: admins,
+                    type: 'report',
+                    title: 'New report 🛡️',
+                    body: 'Someone has reported a person or message. Open the admin page to review it.',
+                    data: { url: '/admin/support' },
+                }).catch((err) => console.error('Report alert failed:', err));
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'resolveReport': {
+                if (!authUser.isAdmin) throw httpError(403, 'Admins only');
+                await resolveReport(db, authUser.uid, payload);
+                return res.status(200).json({ ok: true });
+            }
+
             case 'findUserByEmail': {
                 // Looked up here so members' email addresses are never readable by other users
                 const email = String(payload.email || '').trim().toLowerCase();
                 const found = email ? await admin.auth().getUserByEmail(email).catch(() => null) : null;
                 // An unverified address could belong to someone impersonating its real owner
                 if (!found || !found.emailVerified) return res.status(200).json({ user: null });
+                const blocks = await findBlocks(db, db, authUser.uid, [found.uid]);
+                if (blocks.byMe) throw httpError(409, 'You have blocked this person. Unblock them in Profile first.');
+                if (blocks.any) return res.status(200).json({ user: null });
                 const snap = await db.collection('users').doc(found.uid).get();
                 return res.status(200).json({ user: snap.exists ? { uid: found.uid } : null });
             }
@@ -492,6 +544,8 @@ export default async (req, res) => {
                     ['squadInvites', 'from'], ['squadInvites', 'to'],
                     ['squadJoinRequests', 'from'], ['squadJoinRequests', 'to'],
                     ['support_tickets', 'userId'], ['feedback', 'uid'],
+                    ['blocks', 'blocker'], ['blocks', 'blocked'],
+                    ['reports', 'reporterUid'], ['reports', 'reportedUid'],
                 ].map(([name, field]) => db.collection(name).where(field, '==', uid));
                 if (meData?.squadId) {
                     owned.push(db.collection('squads').doc(meData.squadId).collection('messages').where('senderId', '==', uid));

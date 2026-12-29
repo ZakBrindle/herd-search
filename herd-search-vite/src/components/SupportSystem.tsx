@@ -175,7 +175,7 @@ const SupportSystem = ({ currentUser, isDev = false, visible, onClose, isModal =
     const content = (
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', height: '100%', background: isModal ? 'transparent' : '#121212', color: '#fff' }}>
             {/* Header */}
-            <div className="modal-header" style={{ height: '60px', padding: '0 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #333' }}>
+            <div className="modal-header" style={{ minHeight: '60px', flexShrink: 0, padding: '0 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #333' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <FaTicketAlt color="var(--primary)" />
                     <h3 style={{ margin: 0 }}>{isDev ? 'Admin Support Dashboard' : 'Customer Support'}</h3>
@@ -356,7 +356,7 @@ const SupportSystem = ({ currentUser, isDev = false, visible, onClose, isModal =
     }
 
     return (
-        <div style={{ height: '100vh', width: '100vw', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {content}
         </div>
     );

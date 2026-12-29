@@ -71,7 +71,10 @@ export default function TermsOfService() {
 
                 <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>4. User Conduct</h2>
                 <p style={{ color: 'var(--text-muted)' }}>
-                    You agree not to abuse squad chat, harass other users, attempt to bypass payment or security controls, or use location sharing unlawfully. We reserve the right to suspend accounts that violate these terms.
+                    You agree not to attempt to bypass payment or security controls, or use location sharing unlawfully. You must not send or share objectionable content, or behave in an objectionable way towards other people. That includes bullying, harassment, stalking, threats, hate speech, sexual content or advances, content that harms or exploits children, violence, scams, spam and pretending to be someone else.
+                </p>
+                <p style={{ color: 'var(--text-muted)' }}>
+                    You can report or block anyone from their profile, their request or their chat messages. We review reports, and may remove content or suspend accounts that break these terms.
                 </p>
 
                 <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>5. Privacy &amp; Account Deletion</h2>

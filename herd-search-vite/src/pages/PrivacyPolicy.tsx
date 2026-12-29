@@ -59,6 +59,7 @@ export default function PrivacyPolicy() {
             <li><strong>Account Information:</strong> Your display name, email address, and profile photo provided when you sign in with Google or create an account with email (Firebase Authentication).</li>
             <li><strong>Location Data:</strong> GPS coordinates or manually selected festival zones, shared only with your approved friends and active squad members. You can pause live tracking or enable Ghost Mode at any time.</li>
             <li><strong>Squad &amp; Social Activity:</strong> Friend connections, squad memberships, squad chat messages, votes, personal festival schedules, and daily festival recap stats.</li>
+            <li><strong>Reports &amp; Blocks:</strong> The people you block, and any reports you send. A report includes your name, the reason and, if you report a message, a copy of that message. Only the Herd Search team can read reports, and we use them to keep people safe.</li>
             <li><strong>Notification Tokens:</strong> Push notification device tokens (Firebase Cloud Messaging) only when you opt in to alerts.</li>
           </ul>
         </section>
@@ -83,7 +84,7 @@ export default function PrivacyPolicy() {
         <section style={{ marginBottom: '1.5rem' }}>
           <h2 style={{ fontSize: '1.15rem', color: 'var(--primary)' }}>4. Location Privacy Controls</h2>
           <p style={{ color: 'var(--text-muted)' }}>
-            Your live location is visible only to friends and squad members you explicitly accept. You may switch to manual check-in mode, enable Ghost Mode (masks your location for 1 hour), remove friends, or leave a squad at any time.
+            Your live location is visible only to friends and squad members you explicitly accept. You may switch to manual check-in mode, enable Ghost Mode (masks your location for 1 hour), remove or block friends, or leave a squad at any time.
           </p>
         </section>
 

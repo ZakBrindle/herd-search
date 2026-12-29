@@ -27,6 +27,12 @@ service cloud.firestore {
       );
     }
 
+    // Blocks are written by the server with this id. Either person having blocked the other stops new requests.
+    function notBlocked(a, b) {
+      return !exists(/databases/$(database)/documents/blocks/$(a + '_' + b)) &&
+        !exists(/databases/$(database)/documents/blocks/$(b + '_' + a));
+    }
+
     function canDeleteRequest() {
       return request.auth != null && (
         resource.data.from == request.auth.uid ||
@@ -201,6 +207,7 @@ service cloud.firestore {
       allow create: if request.auth != null &&
         request.resource.data.from == request.auth.uid &&
         request.resource.data.to != request.auth.uid &&
+        notBlocked(request.auth.uid, request.resource.data.to) &&
         get(/databases/$(database)/documents/squads/$(request.resource.data.squadId)).data.ownerId == request.auth.uid &&
         exists(/databases/$(database)/documents/users/$(request.resource.data.to));
       allow update: if canAnswerRequest();
@@ -228,7 +235,8 @@ service cloud.firestore {
       );
       allow create: if request.auth != null &&
         request.resource.data.from == request.auth.uid &&
-        request.resource.data.to != request.auth.uid;
+        request.resource.data.to != request.auth.uid &&
+        notBlocked(request.auth.uid, request.resource.data.to);
       allow update: if canAnswerRequest();
       allow delete: if canDeleteRequest();
     }
@@ -248,6 +256,18 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // --- Blocks (SERVER-WRITE ONLY). The blocked person is never told ---
+    match /blocks/{blockId} {
+      allow read: if request.auth != null && (resource.data.blocker == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    // --- Reports about people and messages (SERVER-WRITE ONLY, admins read) ---
+    match /reports/{reportId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // --- Feedback Collection Rules ---
     match /feedback/{feedbackId} {
       allow read: if isAdmin();
@@ -263,7 +283,8 @@ service cloud.firestore {
       );
       allow create: if request.auth != null &&
         request.resource.data.from == request.auth.uid &&
-        request.resource.data.to != request.auth.uid;
+        request.resource.data.to != request.auth.uid &&
+        notBlocked(request.auth.uid, request.resource.data.to);
       allow update: if canAnswerRequest();
       allow delete: if canDeleteRequest();
     }
