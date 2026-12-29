@@ -35,6 +35,10 @@ import {
   isPointInPolygon,
   clusterUsers,
   formatRelativeTime,
+  distanceOutsideBoundsMeters,
+  findNearestArea,
+  OUT_OF_BOUNDS_DISTANCE_METERS,
+  OUT_OF_BOUNDS_DURATION_MS,
 } from './utils/mapGeometry';
 
 // --- Type Definitions ---
@@ -1298,18 +1302,95 @@ export default function App() {
           }
         }
 
-        const areaName = foundArea ? foundArea.name : 'Out of bounds';
+        const now = Date.now();
+        const FAR_OOB_STORAGE_KEY = 'herd_far_oob_since';
+        const hasValidLastArea = Boolean(
+          uData.lastKnownArea &&
+          !['unknown', 'Out of bounds', 'The Wilds'].includes(uData.lastKnownArea)
+        );
+        const isPrevLocationOnScreen = Boolean(
+          uData.location &&
+          uData.location.x >= 0 && uData.location.x <= 1 &&
+          uData.location.y >= 0 && uData.location.y <= 1
+        );
+        const isNewPointOnScreen =
+          newPoint.x >= 0 && newPoint.x <= 1 &&
+          newPoint.y >= 0 && newPoint.y <= 1;
+
+        let resolvedArea: string;
+        let resolvedLocation: Point;
+        let shouldUpdateLastKnown = false;
+
+        if (foundArea) {
+          // Inside a known festival area polygon -> clear any out-of-bounds dwell timer
+          localStorage.removeItem(FAR_OOB_STORAGE_KEY);
+          resolvedArea = foundArea.name;
+          resolvedLocation = newPoint;
+          shouldUpdateLastKnown = true;
+        } else {
+          // Outside all polygons: check real-world distance outside the calibrated map rectangle
+          const distOutsideMeters = distanceOutsideBoundsMeters(latitude, longitude, currentMapCalibration);
+
+          if (distOutsideMeters < OUT_OF_BOUNDS_DISTANCE_METERS) {
+            // Within 500m of festival grounds (e.g. near Glamping edge) -> stay at last known area (or nearest area)
+            localStorage.removeItem(FAR_OOB_STORAGE_KEY);
+            if (hasValidLastArea) {
+              resolvedArea = uData.lastKnownArea!;
+            } else {
+              const nearest = findNearestArea(newPoint, currentAreas);
+              resolvedArea = nearest ? nearest.name : 'Glamping';
+              shouldUpdateLastKnown = true;
+            }
+            resolvedLocation = isNewPointOnScreen
+              ? newPoint
+              : isPrevLocationOnScreen
+                ? uData.location!
+                : {
+                    x: Math.max(0.04, Math.min(0.96, newPoint.x)),
+                    y: Math.max(0.04, Math.min(0.96, newPoint.y)),
+                  };
+          } else {
+            // 500m+ outside bounds: require staying out for > 5 minutes before switching to 'Out of bounds'
+            const storedSince = Number(localStorage.getItem(FAR_OOB_STORAGE_KEY) || 0);
+            const farOobSince = storedSince > 0 ? storedSince : now;
+            if (!storedSince) {
+              localStorage.setItem(FAR_OOB_STORAGE_KEY, String(farOobSince));
+            }
+
+            if (now - farOobSince < OUT_OF_BOUNDS_DURATION_MS) {
+              // Still inside the 5-minute grace window -> hold last known area & last on-screen pin
+              resolvedArea = hasValidLastArea
+                ? uData.lastKnownArea!
+                : (findNearestArea(newPoint, currentAreas)?.name || 'Glamping');
+              resolvedLocation = isPrevLocationOnScreen
+                ? uData.location!
+                : {
+                    x: Math.max(0.04, Math.min(0.96, newPoint.x)),
+                    y: Math.max(0.04, Math.min(0.96, newPoint.y)),
+                  };
+            } else {
+              // Confirmed >500m out for >5 minutes -> genuinely outside festival grounds
+              resolvedArea = 'Out of bounds';
+              resolvedLocation = isPrevLocationOnScreen
+                ? uData.location!
+                : {
+                    x: Math.max(0.04, Math.min(0.96, newPoint.x)),
+                    y: Math.max(0.04, Math.min(0.96, newPoint.y)),
+                  };
+            }
+          }
+        }
 
         try {
-          const updateData: any = {
-            location: newPoint,
-            lastUpdate: Date.now(),
-            currentArea: areaName,
+          const updateData: Record<string, unknown> = {
+            location: resolvedLocation,
+            lastUpdate: now,
+            currentArea: resolvedArea,
             staleNotificationSent: false
           };
 
-          if (areaName !== 'Out of bounds') {
-            updateData.lastKnownArea = areaName;
+          if (shouldUpdateLastKnown && resolvedArea !== 'Out of bounds') {
+            updateData.lastKnownArea = resolvedArea;
           }
 
           await updateDoc(getUserDocRef(currentUserUid), updateData);
@@ -1840,11 +1921,8 @@ export default function App() {
     if (!canvas || !mapImage) return;
 
     if (mapImage.naturalHeight > 0) {
-      const ar = mapImage.naturalWidth / mapImage.naturalHeight;
-      const viewWidth = window.innerWidth;
-      const viewHeight = window.innerHeight;
-      const scale = viewHeight / (viewWidth / ar);
-      const minZoomVal = Math.max(100, Math.ceil(scale * 100));
+      // Allow zooming out slightly (down to 85%) so perimeter zones like Glamping are never cut off
+      const minZoomVal = 85;
       setFullscreenMinZoom(minZoomVal);
       setFullscreenZoom(curr => Math.max(minZoomVal, curr));
     }
@@ -4425,8 +4503,8 @@ export default function App() {
                         setActiveModal('member');
                       }}
                       style={{
-                        left: `${Math.max(0, Math.min(100, cluster.centroid.x * 100))}%`,
-                        top: `${Math.max(0, Math.min(100, cluster.centroid.y * 100))}%`,
+                        left: `${Math.max(4, Math.min(96, cluster.centroid.x * 100))}%`,
+                        top: `${Math.max(4, Math.min(96, cluster.centroid.y * 100))}%`,
                         zIndex: isMe ? 20 : 10,
                         cursor: 'pointer',
                         opacity: getMapUserOpacity(u.lastUpdate),
@@ -4490,8 +4568,8 @@ export default function App() {
                     <div key={key} className={`user-marker size-${userData?.markerSize || 'normal'}`}
                       onClick={(e) => { e.stopPropagation(); handleClusterClick(cluster.users, cluster.centroid); }}
                       style={{
-                        left: `${Math.max(0, Math.min(100, cluster.centroid.x * 100))}%`,
-                        top: `${Math.max(0, Math.min(100, cluster.centroid.y * 100))}%`,
+                        left: `${Math.max(4, Math.min(96, cluster.centroid.x * 100))}%`,
+                        top: `${Math.max(4, Math.min(96, cluster.centroid.y * 100))}%`,
                         zIndex: 30,
                         cursor: 'pointer'
                       }}>
@@ -5367,9 +5445,9 @@ export default function App() {
                     <p style={{ fontSize: '0.8rem', marginTop: '-4px', marginBottom: '0' }}>
                       {(member.ghostMode && member.ghostModeExpiry && member.ghostModeExpiry > Date.now()) ?
                         <span style={{ color: 'var(--text-muted)' }}>Ghost Mode 👻</span> :
-                        (member.currentArea === 'The Wilds' ?
+                        ((member.currentArea === 'The Wilds' || member.currentArea === 'Out of bounds') ?
                           <>
-                            Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}</span> <span style={{ color: '#666' }}>
+                            Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}</span> <span style={{ color: '#888' }}>
                               ({formatRelativeTime(member.lastUpdate)})
                             </span>
                           </> :
@@ -5733,9 +5811,9 @@ export default function App() {
                         {(member.ghostMode && member.ghostModeExpiry && member.ghostModeExpiry > Date.now()) ? (
                           <span style={{ color: 'var(--text-muted)' }}>Ghost Mode 👻</span>
                         ) : (
-                          member.currentArea === 'The Wilds' ? (
+                          (member.currentArea === 'The Wilds' || member.currentArea === 'Out of bounds') ? (
                             <>
-                              Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}</span> <span style={{ color: '#666' }}>
+                              Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}</span> <span style={{ color: '#888' }}>
                                 ({formatRelativeTime(member.lastUpdate)})
                               </span>
                             </>
