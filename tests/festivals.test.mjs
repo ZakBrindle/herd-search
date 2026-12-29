@@ -4,7 +4,7 @@ import {
     KNOWN_EDITIONS, currentOrNextEdition, festivalForDate, festivalIdOf, resolveFestival, scheduleForFestival, scheduleKey,
 } from '../herd-search-vite/src/festivals/calendar.ts';
 import {
-    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, mapImage, mapStyleFor, tentPinFor, withTentPin,
+    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, mapImage, mapStyleFor, tentPinFor, withTentPin,
 } from '../herd-search-vite/src/festivals/festivals.ts';
 import { isPointInPolygon } from '../herd-search-vite/src/utils/mapGeometry.ts';
 import { EDITIONS, parseScheduleKey, resolveActiveFestivalDay } from '../api/_lib/festivals.js';
@@ -164,9 +164,9 @@ test('map pictures: Beat-Herder is unchanged and Kendal Calling has every style'
     assert.equal(mapStyleFor('cartoon', 5), 'dark');
     assert.equal(mapStyleFor('cartoon_light', 23), 'light');
     assert.equal(mapImage(FESTIVALS[BH], 'light', false), '/map-compressed/Beatherder Map 2.png');
-    assert.equal(mapImage(FESTIVALS[BH], 'satellite', true), '/Beatherder Map.png');
+    assert.equal(mapImage(FESTIVALS[BH], 'satellite', true), '/Beatherder Aerial.webp');
     assert.equal(mapImage(FESTIVALS[BH], 'noIcons', true), '/map-compressed/Beatherder Map No Icons.png');
-    assert.equal(mapImage(FESTIVALS[KC], 'dark', false), '/map-compressed/Kendal Calling Map Dark.png');
+    assert.equal(mapImage(FESTIVALS[KC], 'dark', false), '/map-compressed/Kendal Calling Map Dark.webp');
 });
 
 test('each festival keeps its own tent pin', () => {
@@ -180,4 +180,18 @@ test('each festival keeps its own tent pin', () => {
     const onlyKendal = withTentPin(both, BH, null);
     assert.deepEqual([tentPinFor(onlyKendal, BH), tentPinFor(onlyKendal, KC)], [null, pin]);
     assert.equal(withTentPin(onlyKendal, KC, null), null);
+});
+
+test('close-ups cover every Kendal Calling stage and campsite, and open on the arena', () => {
+    const { closeUps, startCloseUp, builtInAreas } = FESTIVALS[KC];
+    assert.equal(closeUps[startCloseUp].name, 'Arena west');
+    for (const v of closeUps) assert.ok(v.x >= 0 && v.y >= 0 && v.x + v.size <= 1.0001 && v.y + v.size <= 1.0001, v.name);
+    const missed = builtInAreas.filter(({ polygon }) => {
+        const middle = { x: polygon.reduce((s, p) => s + p.x, 0) / polygon.length, y: polygon.reduce((s, p) => s + p.y, 0) / polygon.length };
+        return closeUpFor(middle, closeUps) < 0;
+    }).map((a) => a.name);
+    // Only these need the whole-site picture
+    assert.deepEqual(missed, ['Red Gate', 'General Car Park']);
+    assert.equal(closeUps[closeUpFor({ x: 0.565, y: 0.6 }, closeUps)].name, 'Arena east');
+    assert.deepEqual(FESTIVALS[BH].closeUps, []);
 });

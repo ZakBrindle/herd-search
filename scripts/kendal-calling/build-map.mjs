@@ -177,7 +177,7 @@ const STAGES = [
 ];
 const ENTRANCES = [['main-arena-entrance', [392, 335], ['Main Arena', 'Entrance']], ['emperors-entrance', [815, 314], ['Emperors', 'Entrance']], ['deer-lodge-entrance', [846, 685], ['Deer Lodge', 'Entrance']]];
 const CAMP_SIGNS = [
-    ['tangerine-fields', ['Tangerine', 'Fields'], 13], ['live-in-vehicles', ['Live-in', 'Vehicles'], 13], ['the-shire', ['The Shire'], 20], ['quiet-camping', ['Quiet Camping'], 13], ['accessible-camping', ['Accessible', 'Camping'], 13],
+    ['tangerine-fields', ['Tangerine', 'Fields'], 14], ['live-in-vehicles', ['Live-in', 'Vehicles'], 15], ['the-shire', ['The Shire'], 21], ['quiet-camping', ['Quiet Camping'], 14], ['accessible-camping', ['Accessible', 'Camping'], 14],
     ['haye-parks', ['Haye', 'Parks'], 14], ['saddleback-view', ['Saddleback', 'View', '(Family)'], 14], ['bracken-meadow', ['Bracken', 'Meadow'], 15], ['great-holmes', ['Great Holmes', '24 Hour Party People'], 14],
     ['emperors-fields', ['Emperors', 'Fields'], 18], ['emperors-fields-south', ['Emperors', 'South'], 12], ['deer-lodge', ['Deer Lodge'], 21], ['great-plains', ['Great', 'Plains'], 15],
 ];
@@ -259,9 +259,9 @@ function scene({ labels }) {
     // Camps
     camps.forEach(([id, poly]) => {
         const posh = ['deer-lodge', 'great-plains', 'emperors-fields', 'emperors-fields-south', 'tangerine-fields'].includes(id), vans = id === 'live-in-vehicles';
-        scatter(poly, vans ? 23 : posh && id !== 'great-plains' ? 25 : 18, vans ? 9 : 8).filter((p) => (!labels || !underSign(p)) && !nearRoad(p, 13)).forEach(([x, y]) => {
-            const s = between(0.55, 0.72);
-            add(y, vans ? van(x, y, 0.62) : posh && rand() < (id === 'tangerine-fields' || id === 'great-plains' ? 0.35 : 0.8) ? bell(x, y, s) : tent(x, y, s, id === 'tangerine-fields' ? pick(['#e07a2c', '#e8963a', '#d9622a']) : undefined));
+        scatter(poly, vans ? 27 : posh && id !== 'great-plains' ? 29 : 22, vans ? 10 : 9).filter((p) => (!labels || !underSign(p)) && !nearRoad(p, 13)).forEach(([x, y]) => {
+            const s = between(0.72, 0.9);
+            add(y, vans ? van(x, y, 0.8) : posh && rand() < (id === 'tangerine-fields' || id === 'great-plains' ? 0.35 : 0.8) ? bell(x, y, s) : tent(x, y, s, id === 'tangerine-fields' ? pick(['#e07a2c', '#e8963a', '#d9622a']) : undefined));
             if (rand() < 0.45) glow.push([x, y - 5, 19, pick(['#ffb648', '#ff9b45', '#ffd66b', '#7fd6ff']), 0.55]);
         });
     });
@@ -351,22 +351,22 @@ const badge = (id, lines, bg) => {
 };
 const BADGES = [['main-stage', ['MAIN STAGE'], '#6b4a9c'], ['parklands', ['Parklands'], '#2f8f8c'], ['calling-out', ['Calling Out'], '#e3b23a'], ['woodlands', ['Woodlands'], '#3a6f5a'], ['chai-wallahs', ['Chai Wallahs'], '#b8577a'], ['tim-peaks', ['Tim Peaks', 'Diner'], '#5b86b8'], ['town-hall', ['The Town', 'Hall'], '#4aa3b5'], ['soapbox', ['Soapbox'], '#3568a8'], ['desert-island-disco', ['Desert Island', 'Disco'], '#e8963a'], ['roots', ['Roots'], '#7a4b8c'], ['picturehouse', ['The', 'Picturehouse'], '#46406e'], ['kids-calling', ['Kids Calling'], '#4c9a8a']];
 
-// --- Output, at the same sizes as the Beat-Herder maps ---
+// --- Output. Larger than the Beat-Herder maps, because the app shows this one in close-up ---
 const out = `${app}public/`;
 mkdirSync(`${out}area-logos/kendal-calling`, { recursive: true });
-const FULL = [1709, 1288], SMALL = [1400, 1055];
+const FULL = [2800, 2110], SMALL = [2000, 1507];
 const save = async (markup, name, sizes) => {
     const master = await sharp(Buffer.from(markup), { density: 72 * (FULL[0] / W) * 1.02, limitInputPixels: false }).png().toBuffer();
-    for (const [folder, [w, h]] of sizes) await sharp(master).resize(w, h, { fit: 'fill' }).png({ palette: true, quality: 90, colours: 256, dither: 0.7, effort: 8 }).toFile(`${out}${folder}${name}`);
+    for (const [folder, [w, h]] of sizes) await sharp(master).resize(w, h, { fit: 'fill' }).webp({ quality: folder ? 76 : 82, effort: 5 }).toFile(`${out}${folder}${name}`);
 };
 const both = [['', FULL], ['map-compressed/', SMALL]];
 const main = scene({ labels: true }), plain = scene({ labels: false });
 await Promise.all([
-    save(day(main), 'Kendal Calling Map.png', both),
-    save(night(main), 'Kendal Calling Map Dark.png', both),
-    save(aerial(main.signs), 'Kendal Calling Map Aerial.png', both),
-    save(day(plain), 'Kendal Calling Map No Icons.png', [['map-compressed/', SMALL]]),
-    save(water, 'Kendal Calling Water.png', both),
+    save(day(main), 'Kendal Calling Map.webp', both),
+    save(night(main), 'Kendal Calling Map Dark.webp', both),
+    save(aerial(main.signs), 'Kendal Calling Map Aerial.webp', both),
+    save(day(plain), 'Kendal Calling Map No Icons.webp', [['map-compressed/', SMALL]]),
+    save(water, 'Kendal Calling Water.webp', both),
     ...BADGES.map(([id, lines, bg]) => sharp(Buffer.from(badge(id, lines, bg))).png({ palette: true, quality: 90 }).toFile(`${out}area-logos/kendal-calling/${id}.png`)),
 ]);
 console.log('Maps, water overlay and badges written to herd-search-vite/public');

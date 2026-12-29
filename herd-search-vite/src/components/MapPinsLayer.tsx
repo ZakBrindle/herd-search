@@ -1,8 +1,11 @@
 import React from 'react';
 import type { Point } from '../contexts/AuthContext';
 import type { TentPin } from '../utils/mapGeometry';
+import { isInView, type MapView } from '../festivals/festivals';
 
 interface MapPinsLayerProps {
+    /** The part of the map on screen. */
+    view: MapView;
     tentPin?: TentPin | null;
     isPlacingTent: boolean;
     onPlaceTentAt: (pos: Point) => void;
@@ -11,6 +14,7 @@ interface MapPinsLayerProps {
 }
 
 const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
+    view,
     tentPin,
     isPlacingTent,
     onPlaceTentAt,
@@ -21,8 +25,8 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
         e.stopPropagation();
         const rect = e.currentTarget.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
-        const x = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / rect.width));
-        const y = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / rect.height));
+        const x = Math.max(0.01, Math.min(0.99, view.x + view.size * (e.clientX - rect.left) / rect.width));
+        const y = Math.max(0.01, Math.min(0.99, view.y + view.size * (e.clientY - rect.top) / rect.height));
         onPlaceTentAt({ x, y });
     };
 
@@ -91,7 +95,7 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
             )}
 
             {/* Private Tent Pin */}
-            {tentPin && (
+            {tentPin && isInView(tentPin, view) && (
                 <button
                     type="button"
                     aria-label="My Tent Pin"
@@ -101,8 +105,8 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
                     }}
                     style={{
                         position: 'absolute',
-                        left: `${Math.max(2, Math.min(98, tentPin.x * 100))}%`,
-                        top: `${Math.max(2, Math.min(98, tentPin.y * 100))}%`,
+                        left: `${Math.max(2, Math.min(98, (tentPin.x - view.x) / view.size * 100))}%`,
+                        top: `${Math.max(2, Math.min(98, (tentPin.y - view.y) / view.size * 100))}%`,
                         transform: 'translate(-50%, -50%)',
                         zIndex: 18,
                         background: 'none',

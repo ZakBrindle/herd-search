@@ -64,13 +64,14 @@ import ScheduleTab from './components/ScheduleTab';
 import BillingPage from './pages/BillingPage';
 import { increment } from 'firebase/firestore';
 import FestivalPicker from './components/FestivalPicker';
+import MapViewControls from './components/MapViewControls';
 import {
   festivalForDate, festivalIdOf, isFestivalPreference, resolveFestival, scheduleForFestival,
   type FestivalId, type FestivalPreference,
 } from './festivals/calendar';
 import {
   FESTIVALS, areasForFestival, demoWrappedDays, festivalForGps, gpsToMapPoint, mapImage, mapStyleFor, overlayImage,
-  tentPinFor, withTentPin, type Calibrations, type FestivalArea,
+  WHOLE_MAP, closeUpFor, tentPinFor, withTentPin, type Calibrations, type FestivalArea, type MapView,
 } from './festivals/festivals';
 
 
@@ -286,6 +287,19 @@ export default function App() {
   const hasMovedRef = useRef(false);
   const [gpsRefreshButtonText, setGpsRefreshButtonText] = useState<string | null>(null);
 
+  /** Zooms about the middle of the screen, so the place being looked at stays put. */
+  const zoomFullscreenTo = (target: number) => {
+    const zoom = Math.max(fullscreenMinZoom, Math.min(600, Math.round(target)));
+    setFullscreenZoom(zoom);
+    setFullscreenPan((pan) => ({ x: pan.x * zoom / fullscreenZoom, y: pan.y * zoom / fullscreenZoom }));
+  };
+
+  const showFullscreenView = (view: MapView) => {
+    const width = window.innerWidth / view.size, height = width * 1055 / 1400;
+    setFullscreenZoom(Math.round(100 / view.size));
+    setFullscreenPan({ x: (0.5 - view.x - view.size / 2) * width, y: (0.5 - view.y - view.size / 2) * height });
+  };
+
   // Gesture Handlers for Fullscreen Map
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length === 2) {
@@ -308,7 +322,7 @@ export default function App() {
       const t2 = e.touches[1];
       const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
       const ratio = dist / initialPinchDistRef.current;
-      setFullscreenZoom(Math.max(fullscreenMinZoom, Math.min(600, Math.round(initialPinchZoomRef.current * ratio))));
+      zoomFullscreenTo(initialPinchZoomRef.current * ratio);
     } else if (isDraggingRef.current && e.touches.length === 1 && !isPinchingRef.current) {
       const dx = e.touches[0].clientX - dragStartRef.current.x;
       const dy = e.touches[0].clientY - dragStartRef.current.y;
@@ -1571,6 +1585,18 @@ export default function App() {
   const highQuality = Boolean(userData?.useHighQualityImages);
   // Forcing icons off is for the loose Beat-Herder icon layers; a map without them would just lose its labels
   const hideIcons = Boolean(userData?.mapNoIcons) || (forceNoIcons && festival.hasIconLayers);
+  // --- Close-ups of a large site ---
+  const closeUps = festival.closeUps;
+  const [chosenCloseUp, setChosenCloseUp] = useState<{ festivalId: FestivalId; index: number } | null>(null);
+  // Until someone uses the arrows, follow them round the site
+  const closeUpIndex = chosenCloseUp?.festivalId === festivalId ? chosenCloseUp.index
+    : userData?.location && isOnThisMap(userData) ? closeUpFor(userData.location, closeUps) : festival.startCloseUp;
+  const mapView = closeUps[closeUpIndex] ?? WHOLE_MAP;
+  const showCloseUp = (index: number) => setChosenCloseUp({ festivalId, index });
+  const squadSharingLocation = [userData, ...friendsData.filter((f) => f.squadId && f.squadId === userData?.squadId)].filter((u): u is UserData =>
+    Boolean(u?.location) && clock - (u!.lastUpdate || 0) < ((userData?.markerFadeHours || 2) + 1) * 60 * 60 * 1000 &&
+    !(u!.ghostMode && u!.ghostModeExpiry && u!.ghostModeExpiry > clock));
+  const peopleOnThisMap = squadSharingLocation.filter(isOnThisMap).map((u) => u.location!);
   const mapSrc = mapImage(festival, hideIcons ? 'noIcons' : mapStyleFor(userData?.mapPreference, new Date(clock).getHours()), highQuality);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const currentPolygonPoints = useRef<Point[]>([]);
@@ -2058,9 +2084,10 @@ export default function App() {
   }, [areas, redrawCanvas, showZones]);
 
   useEffect(() => {
+    const afterSlide = setTimeout(resizeCanvas, 400);
     window.addEventListener('resize', resizeCanvas);
-    return () => window.removeEventListener('resize', resizeCanvas);
-  }, [resizeCanvas]);
+    return () => { clearTimeout(afterSlide); window.removeEventListener('resize', resizeCanvas); };
+  }, [resizeCanvas, mapView]);
 
   // --- Event Handlers & App Logic ---
   const handleSaveArea = async () => {
@@ -2740,6 +2767,7 @@ export default function App() {
       // In dev mode, let clicks through for drawing
       return;
     }
+    if (closeUps.length > 0) e.currentTarget.setPointerCapture(e.pointerId); // so a swipe that ends on a marker still counts
     isLongPressRef.current = false;
     pointerDownTimeRef.current = Date.now();
     pointerEventsRef.current = { x: e.clientX, y: e.clientY };
@@ -2772,6 +2800,13 @@ export default function App() {
     if (isDevMode) {
       // In dev mode, handle clicks for drawing
       handleCanvasClick(e as any);
+      return;
+    }
+
+    const swiped = e.clientX - (pointerEventsRef.current?.x ?? e.clientX);
+    if (closeUps.length > 0 && Math.abs(swiped) > 30) {
+      const next = closeUpIndex + (swiped < 0 ? 1 : -1);
+      if (closeUpIndex >= 0 && closeUps[next]) showCloseUp(next);
       return;
     }
 
@@ -4255,7 +4290,7 @@ export default function App() {
           )}
 
           {/* Map */}
-          <div className="map-container">
+          <div className="map-container" style={closeUps.length > 0 ? { aspectRatio: '1400 / 1055' } : undefined}>
             {/* Compact Top-Left Burger Menu (Water, Med Tent, Tent Pin, Vote We Go) */}
             <div
               onClick={(e) => e.stopPropagation()}
@@ -4449,6 +4484,7 @@ export default function App() {
 
             {/* Private Tent Pin + Tap-Capture Placement Overlay */}
             <MapPinsLayer
+              view={mapView}
               tentPin={myTentPin}
               isPlacingTent={isPlacingTent}
               onPlaceTentAt={saveTentPinAt}
@@ -4462,8 +4498,7 @@ export default function App() {
               aria-label="Open fullscreen map"
               onClick={() => {
                 setIsFullscreenMap(true);
-                setFullscreenZoom(100);
-                setFullscreenPan({ x: 0, y: 0 });
+                showFullscreenView(mapView);
               }}
               style={{
                 position: 'absolute',
@@ -4488,6 +4523,15 @@ export default function App() {
               <FaExpand size={16} />
             </button>
 
+            {closeUps.length > 0 && !isPlacingTent && (
+              <MapViewControls closeUps={closeUps} index={closeUpIndex} startCloseUp={festival.startCloseUp} onChange={showCloseUp} people={peopleOnThisMap} />
+            )}
+
+            {/* The map and everything pinned to it. For a close-up this is larger than its frame and slides behind it. */}
+            <div style={closeUps.length > 0 ? {
+              position: 'absolute', width: `${100 / mapView.size}%`, left: `${-100 * mapView.x / mapView.size}%`, top: `${-100 * mapView.y / mapView.size}%`,
+              transition: 'width 0.35s ease, left 0.35s ease, top 0.35s ease',
+            } : { position: 'relative' }}>
             <img
               ref={mapImageRef}
               src={mapSrc}
@@ -4556,7 +4600,7 @@ export default function App() {
               onPointerMove={handlePointerMove}
               onPointerLeave={handlePointerLeave}
               // onClick={handleCanvasClick} // Removed in favor of Pointer events
-              style={{ cursor: isDevMode ? 'crosshair' : (userData?.useGps === false ? 'pointer' : 'default'), zIndex: 1 }}
+              style={{ touchAction: closeUps.length > 0 ? 'pan-y' : undefined, cursor: isDevMode ? 'crosshair' : (userData?.useGps === false ? 'pointer' : 'default'), zIndex: 1 }}
             />
 
             {/* CLUSTERED MARKERS (Me + Friends) */}
@@ -4597,7 +4641,7 @@ export default function App() {
               }
 
               // 2. Cluster them
-              const clusters = clusterUsers(visibleMembers, 0.05); // 5% threshold
+              const clusters = clusterUsers(visibleMembers, 0.05 * mapView.size); // 5% of what is on screen
 
               // 3. Render Clusters
               return clusters.map((cluster) => {
@@ -4772,15 +4816,13 @@ export default function App() {
                 </div>
               );
             })}
+            </div>
 
           </div>
 
           {/* Squad members whose position is on the other festival's map are listed here, never drawn on this one */}
           {(() => {
-            const freshMs = ((userData?.markerFadeHours || 2) + 1) * 60 * 60 * 1000;
-            const elsewhere = [userData, ...friendsData.filter((f) => f.squadId === userData?.squadId)].filter((u): u is UserData =>
-              Boolean(u?.location) && !isOnThisMap(u!) && clock - (u!.lastUpdate || 0) < freshMs &&
-              !(u!.ghostMode && u!.ghostModeExpiry && u!.ghostModeExpiry > clock));
+            const elsewhere = squadSharingLocation.filter((u) => !isOnThisMap(u));
             if (elsewhere.length === 0) return null;
             const otherId = festivalIdOf(elsewhere[0].location);
             const names = elsewhere.map((u) => u.uid === userData?.uid ? 'You' : (u.displayName || 'Friend').split(' ')[0]);
@@ -4823,7 +4865,7 @@ export default function App() {
                 boxShadow: '0 4px 20px rgba(0,0,0,0.4)'
               }}>
                 <button
-                  onClick={() => setFullscreenZoom(prev => Math.min(600, prev + 25))}
+                  onClick={() => zoomFullscreenTo(fullscreenZoom + 25)}
                   title="Zoom In"
                   style={{
                     width: '44px',
@@ -4853,7 +4895,7 @@ export default function App() {
                   {fullscreenZoom}%
                 </div>
                 <button
-                  onClick={() => setFullscreenZoom(prev => Math.max(fullscreenMinZoom, prev - 25))}
+                  onClick={() => zoomFullscreenTo(fullscreenZoom - 25)}
                   title="Zoom Out"
                   style={{
                     width: '44px',
@@ -4894,6 +4936,11 @@ export default function App() {
                   <FaCompress size={18} />
                 </button>
               </div>
+
+              {closeUps.length > 0 && (
+                <MapViewControls closeUps={closeUps} index={closeUpIndex} startCloseUp={festival.startCloseUp} people={peopleOnThisMap}
+                  onChange={(index) => { showCloseUp(index); showFullscreenView(closeUps[index] ?? WHOLE_MAP); }} />
+              )}
 
               {/* Map Container Viewport */}
               <div 
@@ -6700,7 +6747,7 @@ export default function App() {
                         opacity: userData?.mapNoIcons ? 0.4 : 1
                       }}
                     >
-                      {festival.satelliteLabel}
+                      Aerial
                     </button>
                   </div>
                   {/* Dynamic Map Toggle */}

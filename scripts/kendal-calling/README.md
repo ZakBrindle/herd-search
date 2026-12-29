@@ -6,7 +6,7 @@ The app works with none of this being run: zones, GPS corners and artwork ship i
 | --- | --- |
 | `layout.mjs` | The one source for zones, GPS corners and where everything is drawn. Edit this. |
 | `build-zones.mjs` | Writes `herd-search-vite/src/festivals/kendalCallingZones.ts`. |
-| `build-map.mjs` | Draws every map, the water overlay and the stage badges (about 15 seconds). |
+| `build-map.mjs` | Draws every map, the water overlay and the stage badges (about two minutes). |
 | `seed.mjs` | Copies zones, corners and stages to Firestore so an admin can edit them in the app. |
 
 ## Seeding Firestore
@@ -43,22 +43,24 @@ A replacement must keep every feature in the same place, or GPS dots and zones w
 
 | File in `herd-search-vite/public/` | Size |
 | --- | --- |
-| `Kendal Calling Map.png`, `Kendal Calling Map Dark.png`, `Kendal Calling Map Aerial.png` | 1709 x 1288 |
-| `Kendal Calling Water.png` (transparent) | 1709 x 1288 |
-| `map-compressed/` copies of those four, and `map-compressed/Kendal Calling Map No Icons.png` | 1400 x 1055, under 1 MB |
+| `Kendal Calling Map.webp`, `Kendal Calling Map Dark.webp`, `Kendal Calling Map Aerial.webp` | 2800 x 2110 |
+| `Kendal Calling Water.webp` (transparent) | 2800 x 2110 |
+| `map-compressed/` copies of those four, and `map-compressed/Kendal Calling Map No Icons.webp` | 2000 x 1507, under 0.5 MB |
 | `area-logos/kendal-calling/*.png` (transparent corners) | 300 x 300 |
 
-**Day** (reference: `Kendal Calling Map.png`)
+**Day** (reference: `Kendal Calling Map.webp`)
 
-> Redraw this festival map as a rich hand-drawn cartoon illustration with bold dark ink outlines, warm saturated colours and painterly grass texture. Keep the exact layout: every road, field edge, wood, tent field, stage, gate and sign stays at the same position and size as in the reference. North is up, seen from a high angle, with buildings and tents drawn upright. Deer park setting in the Lake District: rolling green fields, dry stone walls, broadleaf and pine woods, a few deer. Colourful dome tents in the campsites, cream bell tents in Emperors Fields and Deer Lodge, camper vans in Live-in Vehicles. Keep all sign wording exactly as in the reference and add no other text. No logos, no real brands, no copy of official festival artwork. Landscape, 1709 x 1288.
+> Redraw this festival map as a rich hand-drawn cartoon illustration with bold dark ink outlines, warm saturated colours and painterly grass texture. Keep the exact layout: every road, field edge, wood, tent field, stage, gate and sign stays at the same position and size as in the reference. North is up, seen from a high angle, with buildings and tents drawn upright. Deer park setting in the Lake District: rolling green fields, dry stone walls, broadleaf and pine woods, a few deer. Colourful dome tents in the campsites, cream bell tents in Emperors Fields and Deer Lodge, camper vans in Live-in Vehicles. Keep all sign wording exactly as in the reference and add no other text. No logos, no real brands, no copy of official festival artwork. Landscape, 2800 x 2110.
 
 **Night** (reference: the finished day map)
 
-> Turn this exact map into night. Change only the lighting: do not move, add or remove anything. Deep blue-green shadows over fields and woods, a purple glow and light beams from Main Stage, warm orange, pink and teal light from the other stages, strings of warm bulbs across the arena and Village Green, soft glowing tents. Signs stay bright and easy to read. 1709 x 1288.
+> Turn this exact map into night. Change only the lighting: do not move, add or remove anything. Deep blue-green shadows over fields and woods, a purple glow and light beams from Main Stage, warm orange, pink and teal light from the other stages, strings of warm bulbs across the arena and Village Green, soft glowing tents. Signs stay bright and easy to read. 2800 x 2110.
 
 **No signs** (reference: the finished day map)
 
-> Remove every sign and text label and fill the space behind it with matching grass, tents or trees. Change nothing else. 1400 x 1055.
+> Remove every sign and text label and fill the space behind it with matching grass, tents or trees. Change nothing else. 2000 x 1507.
+
+The app shows this map in close-up (`closeUps` in `festivals.ts`), so it is larger than the Beat-Herder one. Small detail must stay sharp when cropped to half its width.
 
 **Aerial:** drawn, not a photo. To use a real satellite or drone image you need a licence that allows storing it in an app; Google imagery does not. It must be north-up and warped with `STRETCH` in `layout.mjs`.
 

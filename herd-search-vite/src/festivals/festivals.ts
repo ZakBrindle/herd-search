@@ -10,6 +10,9 @@ type MapPoint = { x: number; y: number };
 type Stops = number[][];
 export type FestivalPoint = MapPoint & { festivalId?: FestivalId };
 export interface FestivalArea { id: string; name: string; polygon: MapPoint[]; festivalId: FestivalId }
+/** A square-on crop of the map, as shares of the whole picture. Same shape as the picture, so one `size` does for both sides. */
+export interface MapView { name: string; x: number; y: number; size: number }
+export const WHOLE_MAP: MapView = { name: 'Whole site', x: 0, y: 0, size: 1 };
 export interface FestivalStage { name: string; imageUrl: string }
 
 export interface Festival {
@@ -17,8 +20,10 @@ export interface Festival {
     name: string;
     /** File names in public/ (full size) and public/map-compressed/. */
     maps: { light: string; dark: string; satellite: string; noIcons: string };
-    /** Label on the third map style. Kendal Calling's is drawn, because no satellite photo was licensed for it. */
-    satelliteLabel: string;
+    /** Close-ups to step through, left to right, for a site too big to read in one picture. Empty: always show all of it. */
+    closeUps: MapView[];
+    /** The close-up to open on when we do not know where the person is. */
+    startCloseUp: number;
     waterOverlay: string | null;
     medOverlay: string | null;
     /** The admin's loose icon layers were drawn for the Beat-Herder map only. */
@@ -43,8 +48,9 @@ export const FESTIVALS: Record<FestivalId, Festival> = {
     'beat-herder': {
         id: 'beat-herder',
         name: 'Beat-Herder',
-        maps: { light: 'Beatherder Map 2.png', dark: 'Beatherder Map Dark.png', satellite: 'Beatherder Map.png', noIcons: 'Beatherder Map No Icons.png' },
-        satelliteLabel: 'Satellite',
+        maps: { light: 'Beatherder Map 2.png', dark: 'Beatherder Map Dark.png', satellite: 'Beatherder Aerial.webp', noIcons: 'Beatherder Map No Icons.png' },
+        closeUps: [],
+        startCloseUp: 0,
         waterOverlay: 'BH water map overlap.png',
         medOverlay: 'BH med tent map overlay.png',
         hasIconLayers: true,
@@ -66,9 +72,16 @@ export const FESTIVALS: Record<FestivalId, Festival> = {
     'kendal-calling': {
         id: 'kendal-calling',
         name: 'Kendal Calling',
-        maps: { light: 'Kendal Calling Map.png', dark: 'Kendal Calling Map Dark.png', satellite: 'Kendal Calling Map Aerial.png', noIcons: 'Kendal Calling Map No Icons.png' },
-        satelliteLabel: 'Aerial',
-        waterOverlay: 'Kendal Calling Water.png',
+        maps: { light: 'Kendal Calling Map.webp', dark: 'Kendal Calling Map Dark.webp', satellite: 'Kendal Calling Map Aerial.webp', noIcons: 'Kendal Calling Map No Icons.webp' },
+        closeUps: [
+            { name: 'West camps', x: 0, y: 0, size: 0.46 },
+            { name: 'Arena west', x: 0.19, y: 0.31, size: 0.48 },
+            { name: 'Arena east', x: 0.38, y: 0.31, size: 0.48 },
+            { name: 'East camps', x: 0.42, y: 0, size: 0.5 },
+            { name: 'Deer Lodge', x: 0.46, y: 0.46, size: 0.54 },
+        ],
+        startCloseUp: 1,
+        waterOverlay: 'Kendal Calling Water.webp',
         medOverlay: null, // The 2026 maps do not show a medical point we could place, and a wrong one is worse than none
         hasIconLayers: false,
         calibrationDoc: 'map-kendal-calling',
@@ -103,6 +116,15 @@ export const mapImage = (festival: Festival, style: MapStyle, highQuality: boole
     `${highQuality && style !== 'noIcons' ? '' : '/map-compressed'}/${festival.maps[style]}`;
 
 export const overlayImage = (file: string, highQuality: boolean): string => `${highQuality ? '' : '/map-compressed'}/${file}`;
+
+export const isInView = (p: MapPoint, v: MapView): boolean => p.x >= v.x && p.x <= v.x + v.size && p.y >= v.y && p.y <= v.y + v.size;
+
+/** The close-up that shows a point best (nearest its middle), or -1 when only the whole map does. */
+export const closeUpFor = (p: MapPoint, closeUps: MapView[]): number => {
+    const offCentre = (v: MapView) => Math.max(Math.abs(p.x - v.x - v.size / 2), Math.abs(p.y - v.y - v.size / 2)) / v.size;
+    const best = closeUps.filter((v) => isInView(p, v)).sort((a, b) => offCentre(a) - offCentre(b))[0];
+    return best ? closeUps.indexOf(best) : -1;
+};
 
 /** Zones for one festival: its Firestore zones if there are any, otherwise the ones shipped with the app. */
 export const areasForFestival = (allAreas: { id: string; name: string; polygon: MapPoint[]; festivalId?: unknown }[], festivalId: FestivalId): FestivalArea[] => {
