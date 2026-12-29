@@ -9,6 +9,7 @@ const linkStyle = {
 export default function EmailSignIn() {
     const [open, setOpen] = useState(false);
     const [creating, setCreating] = useState(false);
+    const [name, setName] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [message, setMessage] = useState<string | null>(null);
@@ -26,7 +27,7 @@ export default function EmailSignIn() {
         e.preventDefault();
         if (busy) return;
         setBusy(true);
-        setMessage(await signInWithEmail(email, password, creating));
+        setMessage(await signInWithEmail(email, password, creating ? name : null));
         setBusy(false);
     };
 
@@ -38,6 +39,12 @@ export default function EmailSignIn() {
 
     return (
         <form onSubmit={submit} style={{ width: '100%', maxWidth: '320px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {creating && (
+                <input
+                    className="input-field" type="text" aria-label="Your name" placeholder="Your name" autoComplete="name" maxLength={40}
+                    required value={name} onChange={(e) => setName(e.target.value)} style={{ margin: 0 }}
+                />
+            )}
             <input
                 className="input-field" type="email" aria-label="Email" placeholder="Email" autoComplete="email"
                 required value={email} onChange={(e) => setEmail(e.target.value)} style={{ margin: 0 }}

@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { type User, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, onSnapshot, getDoc, setDoc, updateDoc, collection, addDoc, deleteField, type DocumentData } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { getNewAccountName } from '../utils/signIn';
 import {
     DEFAULT_NOTIFICATION_PREFS,
     unregisterDevicePushToken,
@@ -88,7 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     if (!userDoc.exists()) {
                         const profileData = {
                             uid: user.uid,
-                            displayName: user.displayName || 'Festival Goer',
+                            displayName: user.displayName || getNewAccountName() || 'Festival Goer',
                             email: user.email?.toLowerCase() || '',
                             photoURL: user.photoURL || '',
                             tier: 'free' as Tier,

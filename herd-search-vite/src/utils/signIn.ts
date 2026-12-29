@@ -7,6 +7,7 @@ import {
     signInWithEmailAndPassword,
     signInWithPopup,
     signInWithRedirect,
+    updateProfile,
 } from 'firebase/auth';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { auth } from '../firebase';
@@ -58,11 +59,19 @@ const EMAIL_ERRORS: Record<string, string> = {
 };
 const emailError = (err: unknown) => EMAIL_ERRORS[errorCode(err)] || 'Something went wrong. Please try again.';
 
-export async function signInWithEmail(email: string, password: string, createAccount: boolean): Promise<string | null> {
+// Firebase reports the new user as signed in before their name is saved, so AuthContext picks it up from here
+let newAccountName = '';
+export const getNewAccountName = () => newAccountName;
+
+/** Pass a name to create an account, or null to sign in to an existing one. */
+export async function signInWithEmail(email: string, password: string, newName: string | null): Promise<string | null> {
     try {
-        if (createAccount) {
+        if (newName !== null) {
+            if (!newName.trim()) return 'Please enter your name, so friends can recognise you.';
             if (password.length < 8) return EMAIL_ERRORS['auth/weak-password'];
+            newAccountName = newName.trim();
             const { user } = await createUserWithEmailAndPassword(auth, email.trim(), password);
+            await updateProfile(user, { displayName: newAccountName }).catch(() => {});
             // Friends can only find people by email once the address is verified
             await sendEmailVerification(user).catch(() => {});
         } else {
@@ -70,6 +79,7 @@ export async function signInWithEmail(email: string, password: string, createAcc
         }
         return null;
     } catch (err) {
+        newAccountName = '';
         return emailError(err);
     }
 }
