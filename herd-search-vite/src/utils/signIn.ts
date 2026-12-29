@@ -20,7 +20,11 @@ export async function signInWithGoogle(): Promise<string | null> {
     try {
         if (isNativeApp) {
             // Google blocks its sign-in page inside app web views, so Android's own account picker is used
-            const { credential } = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
+            const { credential } = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true }).catch((err) => {
+                // With no Google account on the phone the picker has nothing to show; the older screen lets people add one
+                if (!/no credential/i.test(String((err as Error)?.message))) throw err;
+                return FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true, useCredentialManager: false });
+            });
             if (!credential?.idToken) return 'Google sign-in did not finish. Please try again.';
             await signInWithCredential(auth, GoogleAuthProvider.credential(credential.idToken));
             return null;

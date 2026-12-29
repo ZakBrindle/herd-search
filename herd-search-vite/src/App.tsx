@@ -984,6 +984,7 @@ export default function App() {
   const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
   const notificationPromptCheckedRef = useRef(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [showMapMenu, setShowMapMenu] = useState(false);
   const [isPlacingTent, setIsPlacingTent] = useState(false);
   const [mapActionModalMode, setMapActionModalMode] = useState<'tent' | 'vote' | null>(null);
@@ -3850,9 +3851,10 @@ export default function App() {
             onClick={async () => {
               if (authSubmitting) return;
               setAuthSubmitting(true);
+              setSignInError(null);
               try {
-                const error = await signInWithGoogle();
-                if (error) showAlert(error);
+                // Shown here because the usual banner is not drawn on the signed-out screen
+                setSignInError(await signInWithGoogle());
               } finally {
                 setAuthSubmitting(false);
               }
@@ -3883,6 +3885,9 @@ export default function App() {
             <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" width="20" />
             {authSubmitting ? 'Signing in...' : 'Sign in with Google'}
           </button>
+          {signInError && (
+            <p role="alert" style={{ margin: '0 0 8px', maxWidth: '320px', fontSize: '0.85rem', color: '#ffb4c1', textAlign: 'center' }}>{signInError}</p>
+          )}
           <EmailSignIn />
 
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '14px', textAlign: 'center' }}>
