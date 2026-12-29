@@ -15,7 +15,7 @@ import { useAuth, type UserData, type Tier, type Point } from './contexts/AuthCo
 import SupportSystem from './components/SupportSystem';
 import {
   doc, onSnapshot, setDoc, getDoc, updateDoc, collection,
-  query, where, getDocs, addDoc, deleteDoc, type DocumentData, limit, orderBy
+  query, where, getDocs, addDoc, deleteDoc, deleteField, type DocumentData, limit, orderBy
 } from "firebase/firestore";
 import { auth, db, getMessagingSafe } from './firebase';
 import { onMessage } from "firebase/messaging";
@@ -27,6 +27,16 @@ import {
 } from './utils/notifications';
 import NotificationPromptModal from './components/modals/NotificationPromptModal';
 import NotificationSettingsCard from './components/NotificationSettingsCard';
+import MapPinsLayer from './components/MapPinsLayer';
+import MeetupPinModal from './components/modals/MeetupPinModal';
+import {
+  getPartyhatImg,
+  getTrafficconeImg,
+  isPointInPolygon,
+  clusterUsers,
+  formatRelativeTime,
+  type SquadMeetupPin,
+} from './utils/mapGeometry';
 
 // --- Type Definitions ---
 import LocationPicker from './components/LocationPicker';
@@ -107,13 +117,6 @@ type ConfirmAction = {
   cancelText?: string;
 };
 
-const getPartyhatImg = (skin?: string): string => {
-  if (skin === 'dino') return '/dino-hat.png';
-  if (skin === 'princess') return '/princess-hat.png';
-  if (skin === 'wizard') return '/wizard-hat.png';
-  return '/party-hat.png';
-};
-
 const OVERLAY_ICONS = [
   { file: 'camping-east.png', name: 'Camping East' },
   { file: 'map-overlay-camping-west.png', name: 'Camping West' },
@@ -134,28 +137,6 @@ const OVERLAY_ICONS = [
   { file: 'map-overlay-waterfall.png', name: 'Waterfall' },
   { file: 'map-overlay-working-mens-club.png', name: 'Working Mens Club' }
 ];
-
-const getTrafficconeImg = (skin?: string): string => {
-  if (skin === 'green') return '/traffic-cone-green.png';
-  if (skin === 'purple') return '/traffic-cone-purple.png';
-  if (skin === 'rainbow') return '/traffic-cone-rainbow.png';
-  return '/traffic-cone.png';
-};
-
-const formatRelativeTime = (timestamp: number | null | undefined): string => {
-  if (!timestamp) return "Unknown";
-  const diff = (Date.now() - timestamp) / 60000;
-  if (diff < 2) return "Right Now";
-  if (diff < 90) return `${Math.floor(diff)}m ago`;
-  const hours = Math.floor(diff / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return days === 1 ? "1 day ago" : `${days} days ago`;
-  const weeks = Math.floor(days / 7);
-  if (days < 365) return weeks === 1 ? "1 week ago" : `${weeks} weeks ago`;
-  const years = Math.floor(days / 365);
-  return years === 1 ? "1 year ago" : `${years} years ago`;
-};
 
 import { PLANS, TIER_LIMITS } from './constants/plans';
 
@@ -214,54 +195,6 @@ const FriendStatus = ({ friend, mySquadId }: { friend: UserData, mySquadId?: str
 // --- Utility & Helper Functions (Pure / Firestore) ---
 const getPublicProfileCollection = () => collection(db, 'public/user_profiles/users');
 const getUserDocRef = (uid: string) => doc(db, 'users', uid);
-
-const isPointInPolygon = (point: Point, polygon: Point[]): boolean => {
-  if (!polygon) return false;
-  let isInside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const xi = polygon[i].x, yi = polygon[i].y;
-    const xj = polygon[j].x, yj = polygon[j].y;
-    const intersect = ((yi > point.y) !== (yj > point.y)) && (point.x < (xj - xi) * (point.y - yi) / (yj - yi) + xi);
-    if (intersect) isInside = !isInside;
-  }
-  return isInside;
-};
-
-const clusterUsers = (users: UserData[], threshold: number = 0.05) => {
-  const clusters: { centroid: Point, users: UserData[] }[] = [];
-  const processed = new Set<string>();
-
-  users.forEach(user => {
-    if (processed.has(user.uid) || !user.location) return;
-
-    const clusterGroup = [user];
-    processed.add(user.uid);
-
-    users.forEach(other => {
-      if (user.uid === other.uid || processed.has(other.uid) || !other.location) return;
-
-      const dx = user.location!.x - other.location!.x;
-      const dy = user.location!.y - other.location!.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist < threshold) {
-        clusterGroup.push(other);
-        processed.add(other.uid);
-      }
-    });
-
-    // Calculate centroid
-    let sumX = 0, sumY = 0;
-    clusterGroup.forEach(u => { sumX += u.location!.x; sumY += u.location!.y; });
-
-    clusters.push({
-      centroid: { x: sumX / clusterGroup.length, y: sumY / clusterGroup.length },
-      users: clusterGroup
-    });
-  });
-
-  return clusters;
-};
 
 // --- Main Component ---
 export default function App() {
@@ -1038,6 +971,9 @@ export default function App() {
   const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
   const notificationPromptCheckedRef = useRef(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [pinPlacementMode, setPinPlacementMode] = useState<'tent' | 'meetup' | null>(null);
+  const [pendingMeetupCoords, setPendingMeetupCoords] = useState<Point | null>(null);
+  const [meetupModalMode, setMeetupModalMode] = useState<'create' | 'view' | 'tent' | null>(null);
 
   // Only cycle Profile avatar preview skins when the Profile tab is active (stops app-wide re-render storm!)
   useEffect(() => {
@@ -2051,6 +1987,90 @@ export default function App() {
     return areas.find(area => isPointInPolygon(point, area.polygon)) || null;
   };
 
+  const saveTentPinAt = async (pos: Point) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(getUserDocRef(currentUser.uid), {
+        tentPin: { x: pos.x, y: pos.y, updatedAt: Date.now() },
+      });
+      setPinPlacementMode(null);
+      showAlert("⛺ Private Tent Pin saved on your map!");
+    } catch (err) {
+      console.error("Failed to save tent pin:", err);
+      showAlert("Could not save Tent Pin.");
+    }
+  };
+
+  const handleClearTentPin = async () => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(getUserDocRef(currentUser.uid), { tentPin: null });
+      showAlert("Tent Pin removed.");
+    } catch (err) {
+      console.error("Failed to remove tent pin:", err);
+      showAlert("Could not remove Tent Pin.");
+    }
+  };
+
+  const handleSaveMeetupPin = async (note: string, meetTime: string) => {
+    if (!currentUser || !userData?.squadId || !pendingMeetupCoords) return;
+    const firstName = (userData.displayName || 'Someone').split(' ')[0];
+    const newPin: SquadMeetupPin = {
+      x: pendingMeetupCoords.x,
+      y: pendingMeetupCoords.y,
+      note,
+      meetTime: meetTime || undefined,
+      createdByUid: currentUser.uid,
+      createdByName: firstName,
+      createdAt: Date.now(),
+      rsvps: { [currentUser.uid]: firstName },
+    };
+    try {
+      await updateDoc(doc(db, 'squads', userData.squadId), { meetupPin: newPin });
+      setPendingMeetupCoords(null);
+      setPinPlacementMode(null);
+      sendPushNotification({
+        type: 'friend_checkin',
+        squadId: userData.squadId,
+        title: `📌 Meetup Pin from ${firstName}`,
+        body: meetTime ? `${note} (${meetTime})` : note,
+        data: { url: '/?tab=map' },
+      });
+      showAlert("📌 Squad Meetup Pin dropped!");
+    } catch (err) {
+      console.error("Failed to drop meetup pin:", err);
+      showAlert("Could not drop Meetup Pin.");
+    }
+  };
+
+  const handleRsvpMeetupPin = async () => {
+    if (!currentUser || !userData?.squadId) return;
+    const existingPin = squadData?.meetupPin as SquadMeetupPin | undefined;
+    if (!existingPin) return;
+    const hasRsvped = Boolean(existingPin.rsvps?.[currentUser.uid]);
+    const firstName = (userData.displayName || 'Someone').split(' ')[0];
+    try {
+      await updateDoc(doc(db, 'squads', userData.squadId), {
+        [`meetupPin.rsvps.${currentUser.uid}`]: hasRsvped ? deleteField() : firstName,
+      });
+    } catch (err) {
+      console.error("Failed to RSVP meetup pin:", err);
+    }
+  };
+
+  const handleClearMeetupPin = async () => {
+    if (!userData?.squadId) return;
+    try {
+      await updateDoc(doc(db, 'squads', userData.squadId), {
+        meetupPin: deleteField(),
+      });
+      showAlert("Meetup Pin cleared.");
+    } catch (err) {
+      console.error("Failed to clear meetup pin:", err);
+      showAlert("Could not clear Meetup Pin.");
+    }
+  };
+
   const handleCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     if (!canvasRef.current) return;
     const canvas = canvasRef.current;
@@ -2059,6 +2079,18 @@ export default function App() {
       x: (event.clientX - rect.left) / rect.width,
       y: (event.clientY - rect.top) / rect.height
     };
+
+    if (pinPlacementMode === 'tent') {
+      saveTentPinAt(pos);
+      return;
+    }
+
+    if (pinPlacementMode === 'meetup') {
+      setPendingMeetupCoords(pos);
+      setPinPlacementMode(null);
+      setMeetupModalMode('create');
+      return;
+    }
 
     if (isDevMode) {
       if (currentPolygonPoints.current.length > 2) {
@@ -4145,6 +4177,83 @@ export default function App() {
                 <FaFirstAid size={13} /> Med Tent
               </button>
             </div>
+
+            {/* 1-Tap Tent Pin & Squad Meetup Pin Controls (Top-Right) */}
+            <div style={{
+              position: 'absolute',
+              top: '12px',
+              right: '12px',
+              zIndex: 15,
+              display: 'flex',
+              gap: '8px',
+            }}>
+              <button
+                type="button"
+                aria-label="My Tent Pin"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMeetupModalMode('tent');
+                }}
+                style={{
+                  minHeight: '38px',
+                  padding: '6px 11px',
+                  borderRadius: '999px',
+                  border: userData?.tentPin ? '1px solid #ffb74d' : '1px solid rgba(255,255,255,0.2)',
+                  background: userData?.tentPin ? 'rgba(255, 183, 77, 0.92)' : 'rgba(15, 15, 26, 0.82)',
+                  color: userData?.tentPin ? '#000' : '#fff',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                ⛺ Tent
+              </button>
+              {userData?.squadId && (
+                <button
+                  type="button"
+                  aria-label="Squad Meetup Pin"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (squadData?.meetupPin) {
+                      setMeetupModalMode('view');
+                    } else {
+                      setPinPlacementMode((prev) => (prev === 'meetup' ? null : 'meetup'));
+                    }
+                  }}
+                  style={{
+                    minHeight: '38px',
+                    padding: '6px 11px',
+                    borderRadius: '999px',
+                    border: squadData?.meetupPin || pinPlacementMode === 'meetup' ? '1px solid #03dac6' : '1px solid rgba(255,255,255,0.2)',
+                    background: squadData?.meetupPin ? 'rgba(3, 218, 198, 0.92)' : 'rgba(15, 15, 26, 0.82)',
+                    color: squadData?.meetupPin ? '#000' : '#fff',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    cursor: 'pointer',
+                    backdropFilter: 'blur(8px)',
+                  }}
+                >
+                  📌 Meetup
+                </button>
+              )}
+            </div>
+
+            {/* Private Tent Pin + Shared Squad Meetup Pin Overlay */}
+            <MapPinsLayer
+              tentPin={userData?.tentPin || null}
+              meetupPin={(squadData?.meetupPin as SquadMeetupPin) || null}
+              pinPlacementMode={pinPlacementMode}
+              onCancelPlacement={() => setPinPlacementMode(null)}
+              onClickTentPin={() => setMeetupModalMode('tent')}
+              onClickMeetupPin={() => setMeetupModalMode('view')}
+            />
 
             {/* Full Screen Toggle Button */}
             <button
@@ -9012,6 +9121,32 @@ export default function App() {
             setShowNotificationPrompt(false);
             showAlert('Notifications enabled! You can customize alert types anytime in Profile.');
           }}
+        />
+      )}
+
+      {/* Tent Pin & Squad Meetup Pin Modal */}
+      {meetupModalMode && currentUser && (
+        <MeetupPinModal
+          mode={meetupModalMode}
+          existingPin={(squadData?.meetupPin as SquadMeetupPin) || null}
+          currentUid={currentUser.uid}
+          isSquadLeader={Boolean(userData?.squadOwnerId === currentUser.uid)}
+          hasTentPin={Boolean(userData?.tentPin)}
+          canDropHere={Boolean(userData?.location)}
+          onClose={() => {
+            setMeetupModalMode(null);
+            setPendingMeetupCoords(null);
+          }}
+          onSaveMeetup={handleSaveMeetupPin}
+          onRsvpMeetup={handleRsvpMeetupPin}
+          onClearMeetup={handleClearMeetupPin}
+          onStartMoveTent={() => setPinPlacementMode('tent')}
+          onDropTentHere={async () => {
+            if (userData?.location) {
+              await saveTentPinAt(userData.location);
+            }
+          }}
+          onClearTent={handleClearTentPin}
         />
       )}
 

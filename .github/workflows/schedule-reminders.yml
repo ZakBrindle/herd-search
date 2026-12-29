@@ -1,0 +1,28 @@
+name: Schedule Reminders Cron
+
+on:
+  schedule:
+    # Runs every 10 minutes on festival days (Thu-Sun all day, plus Mon 00:00-04:50 UTC for late Sunday sets)
+    # Stays well within GitHub Actions free tier even on private repos.
+    - cron: '*/10 * * * 4,5,6,0'
+    - cron: '*/10 0-4 * * 1'
+  workflow_dispatch:
+
+jobs:
+  trigger-schedule-reminders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Call /api/cron/schedule-reminders
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_URL: ${{ vars.APP_URL || 'https://www.herd-search.com' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "ERROR: CRON_SECRET repository secret is not set in GitHub Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${APP_URL%/}/api/cron/schedule-reminders"
+          echo ""
