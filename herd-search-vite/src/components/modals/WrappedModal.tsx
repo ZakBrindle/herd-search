@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { FaTimes, FaMapMarkerAlt, FaUserFriends, FaCrown, FaClock } from 'react-icons/fa';
 import type { UserData } from '../../contexts/AuthContext';
-import { FaMapMarkerAlt, FaUserFriends, FaTimes } from 'react-icons/fa';
 import { getAvatarUrl } from '../../utils/userUtils';
 
 interface DailyStats {
@@ -24,136 +24,251 @@ interface WrappedModalProps {
     isFestival?: boolean;
 }
 
-// Helper for formatting duration
-const formatDuration = (ms: number) => {
-    const hours = Math.floor(ms / (1000 * 60 * 60));
-    const minutes = Math.floor((ms % (1000 * 60 * 60)) / (1000 * 60));
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    return `${minutes}m`;
+const IGNORED_AREA_NAMES = new Set([
+    '',
+    'the wilds',
+    'out of bounds',
+    'outside festival grounds',
+    'unknown',
+    'outside',
+]);
+
+const IGNORED_FRIEND_KEYS = new Set([
+    '',
+    'alone',
+    'solo',
+    'none',
+    'unknown',
+]);
+
+const AREA_LOGO_MAP: Record<string, string> = {
+    'main stage': '/area-logos/Main Stage.png',
+    'toil trees': '/area-logos/Toil Trees.png',
+    'the toil trees': '/area-logos/Toil Trees.png',
+    'the ring': '/area-logos/The Ring.png',
+    'factory': '/area-logos/The Factory.png',
+    'the factory': '/area-logos/The Factory.png',
+    'fortress': '/area-logos/Fortress.png',
+    'the fortress': '/area-logos/Fortress.png',
+    'bubba gumma': '/area-logos/BubbaGumma.png',
+    'bushrocker hi-fi': '/area-logos/Bushrocker Hi-Fi.png',
+    'garage': '/area-logos/Garage.png',
+    'glamping': '/area-logos/Glamping.png',
+    'launderette': '/area-logos/Launderette.png',
+    'smoking tentacles': '/area-logos/Smoking Tentacles.png',
+    'sunrise': '/area-logos/Sunrise.png',
+    'the snug': '/area-logos/The Snug.png',
+    'town': '/area-logos/Town.png',
+    'waterfall': '/area-logos/Waterfall.png',
+    'working mens club': '/area-logos/Working Mens Club.png',
+    'camping': '/area-logos/Camping2.png',
+    'ferris wheel': '/area-logos/Ferris Wheel.png',
 };
 
-export default function WrappedModal({ stats, friendsData, onClose, isFestival }: WrappedModalProps) {
+function isRealFestivalArea(name: string): boolean {
+    return !IGNORED_AREA_NAMES.has(name.trim().toLowerCase());
+}
+
+function getAreaLogo(name?: string): string | null {
+    if (!name) return null;
+    const key = name.trim().toLowerCase();
+    return AREA_LOGO_MAP[key] || null;
+}
+
+const formatDuration = (ms: number) => {
+    const mins = Math.max(1, Math.round(ms / 60000));
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hours > 0) return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+    return `${mins}m`;
+};
+
+const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose, isFestival = false }) => {
     const [slideIndex, setSlideIndex] = useState(0);
-    // Filter out days with 0 active time
-    const activeDays = (stats.dailyData || []).filter(day => day.totalTimeActiveMs > 0);
 
-    // Calculate total slides based on mode
-    const totalSlides = isFestival ? (4 + activeDays.length) : 4;
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onClose();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [onClose]);
 
-    const nextSlide = () => {
+    // Filter out non-festival/out-of-bounds areas and "alone" entries defensively
+    const filteredAreas = (stats.topAreas || []).filter((a) => a.timeMs > 0 && isRealFestivalArea(a.name));
+    const filteredFriends = (stats.topFriends || []).filter(
+        (f) => f.timeMs > 0 && !IGNORED_FRIEND_KEYS.has(f.uid.trim().toLowerCase())
+    );
+
+    // Filter dailyData to only days that have real active data
+    const activeDays = isFestival && stats.dailyData
+        ? stats.dailyData.filter((day) => day.totalTimeActiveMs > 0)
+        : [];
+
+    const totalSlides = isFestival ? 4 + activeDays.length : 4;
+
+    const handleStageTap = (e: React.MouseEvent<HTMLDivElement>) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = (e.clientX - rect.left) / rect.width;
+        if (relX < 0.28 && slideIndex > 0) {
+            setSlideIndex((prev) => prev - 1);
+            return;
+        }
         if (slideIndex < totalSlides - 1) {
-            setSlideIndex(prev => prev + 1);
+            setSlideIndex((prev) => prev + 1);
         } else {
             onClose();
-        }
-    };
-
-    const prevSlide = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        if (slideIndex > 0) {
-            setSlideIndex(prev => prev - 1);
         }
     };
 
     const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(stats.date)
         ? new Date(`${stats.date}T12:00:00`)
         : new Date(stats.date);
-    const dayName = parsedDate.toLocaleDateString(undefined, { weekday: 'long' });
-    const isToday = parsedDate.toDateString() === new Date().toDateString();
+    const isValidDate = !Number.isNaN(parsedDate.getTime());
+    const dayName = isValidDate
+        ? parsedDate.toLocaleDateString(undefined, { weekday: 'long' })
+        : stats.date;
+    const isToday = isValidDate && parsedDate.toDateString() === new Date().toDateString();
 
-    // Get friend details
-    const topFriendId = stats.topFriends[0]?.uid;
-    const topFriend = friendsData.find(f => f.uid === topFriendId);
+    // Pick the real friend you spent the MOST time with (completely ignoring time spent alone!)
+    const topFriendEntry =
+        filteredFriends.find((entry) => friendsData.some((f) => f.uid === entry.uid)) ||
+        filteredFriends[0] ||
+        null;
+    const topFriend = topFriendEntry ? friendsData.find((f) => f.uid === topFriendEntry.uid) : null;
     const topFriendName = topFriend?.displayName || 'Solo Explorer 🎒';
-    const topFriendTime = stats.topFriends[0]?.timeMs || 0;
+    const topFriendTime = topFriendEntry?.timeMs || 0;
 
-    // Get top spot
-    const topSpot = stats.topAreas[0];
-
-    // Get top 5 spots for festival
-    const top5Spots = stats.topAreas.slice(0, 5);
+    const topSpot = filteredAreas[0] || null;
+    const topSpotLogo = getAreaLogo(topSpot?.name);
+    const top5Spots = filteredAreas.slice(0, 5);
+    const maxSpotTime = top5Spots[0]?.timeMs || 1;
 
     const getBackground = () => {
         if (!isFestival) {
-            return 'linear-gradient(135deg, #1a2a6c, #8e1b3e, #24243e)';
+            return [
+                'linear-gradient(155deg, #2b1055 0%, #75195e 52%, #1b1b3a 100%)',
+                'linear-gradient(155deg, #0b3c5d 0%, #1d2731 55%, #0a6c74 100%)',
+                'linear-gradient(155deg, #5c164e 0%, #9b2226 55%, #241623 100%)',
+                'linear-gradient(155deg, #0f0c29 0%, #302b63 55%, #16213e 100%)',
+            ][slideIndex % 4];
         }
 
-        // High-contrast dark-rich festival gradients (meets WCAG AA with white text)
-        if (slideIndex === 0) return 'linear-gradient(135deg, #b5005c, #5b1fa3)';
-        if (slideIndex === 1) return 'linear-gradient(135deg, #0d6b66, #6d28d9, #9d174d)';
+        if (slideIndex === 0) return 'linear-gradient(155deg, #a80054 0%, #5b1fa3 55%, #160c2e 100%)';
+        if (slideIndex === 1) return 'linear-gradient(155deg, #0c5f5a 0%, #4c1d95 55%, #1e1038 100%)';
 
         const dailyDataLength = activeDays.length;
-        
         if (slideIndex >= 2 && slideIndex < 2 + dailyDataLength) {
             const dayGradients = [
-                'linear-gradient(135deg, #0b4f8c, #1e3a8a)', // Thursday
-                'linear-gradient(135deg, #4c1d95, #9d174d)', // Friday
-                'linear-gradient(135deg, #92400e, #b45309)', // Saturday (rich amber, AA contrast)
-                'linear-gradient(135deg, #9f1239, #312e81)', // Sunday
+                'linear-gradient(155deg, #0b4f8c 0%, #1e3a8a 60%, #0f172a 100%)',
+                'linear-gradient(155deg, #5b1fa3 0%, #9d174d 60%, #1f102e 100%)',
+                'linear-gradient(155deg, #92400e 0%, #b45309 55%, #291808 100%)',
+                'linear-gradient(155deg, #9f1239 0%, #312e81 60%, #111124 100%)',
             ];
             return dayGradients[(slideIndex - 2) % dayGradients.length];
         }
 
-        if (slideIndex === 2 + dailyDataLength) return 'linear-gradient(135deg, #9d174d, #9a3412)';
-        return 'linear-gradient(135deg, #0f0c29, #302b63, #24243e)';
+        if (slideIndex === 2 + dailyDataLength) return 'linear-gradient(155deg, #9d174d 0%, #9a3412 55%, #1e0f17 100%)';
+        return 'linear-gradient(155deg, #0f0c29 0%, #302b63 55%, #121224 100%)';
     };
 
     return (
-        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Festival Wrapped" style={{ background: 'rgba(0,0,0,0.92)' }} onClick={nextSlide}>
-            <div className="wrapped-container" style={{
-                maxWidth: '500px',
-                width: '92%',
-                maxHeight: '90vh',
-                overflowY: 'auto',
-                boxSizing: 'border-box',
-                margin: 'auto',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-                alignItems: 'center',
-                padding: '56px 20px 28px',
-                background: getBackground(),
-                position: 'relative',
-                color: 'white',
-                textAlign: 'center',
-                borderRadius: '20px',
-                transition: 'background 0.6s ease'
-            }}>
+        <div
+            className="modal-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Festival Wrapped"
+            style={{ background: 'rgba(0,0,0,0.92)' }}
+            onClick={onClose}
+        >
+            <div
+                className="wrapped-container"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    handleStageTap(e);
+                }}
+                style={{
+                    maxWidth: '440px',
+                    width: '92%',
+                    minHeight: '560px',
+                    maxHeight: '90vh',
+                    overflowY: 'auto',
+                    boxSizing: 'border-box',
+                    margin: 'auto',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    padding: '64px 22px 28px',
+                    background: getBackground(),
+                    position: 'relative',
+                    color: 'white',
+                    textAlign: 'center',
+                    borderRadius: '24px',
+                    border: '1px solid rgba(255,255,255,0.16)',
+                    boxShadow: '0 20px 60px rgba(0,0,0,0.75)',
+                    transition: 'background 0.5s ease',
+                    cursor: 'pointer',
+                }}
+            >
+                {/* Decorative soft glow orb */}
+                <div
+                    aria-hidden="true"
+                    style={{
+                        position: 'absolute',
+                        top: '-60px',
+                        right: '-60px',
+                        width: '200px',
+                        height: '200px',
+                        borderRadius: '50%',
+                        background: 'radial-gradient(circle, rgba(255,255,255,0.14) 0%, transparent 70%)',
+                        pointerEvents: 'none',
+                    }}
+                />
 
                 {/* Progress Bar */}
-                <div style={{ position: 'absolute', top: 12, left: 12, right: 12, display: 'flex', gap: '5px' }}>
+                <div style={{ position: 'absolute', top: 14, left: 14, right: 14, display: 'flex', gap: '5px', zIndex: 10 }}>
                     {Array.from({ length: totalSlides }).map((_, i) => (
-                        <div key={i} style={{
-                            flex: 1,
-                            height: '4px',
-                            background: 'rgba(255,255,255,0.28)',
-                            borderRadius: '2px',
-                            overflow: 'hidden'
-                        }}>
-                            <div style={{
-                                width: i <= slideIndex ? '100%' : '0%',
-                                height: '100%',
-                                background: 'white',
-                                transition: 'width 0.3s ease',
-                            }} />
+                        <div
+                            key={i}
+                            style={{
+                                flex: 1,
+                                height: '4px',
+                                background: 'rgba(255,255,255,0.28)',
+                                borderRadius: '999px',
+                                overflow: 'hidden',
+                            }}
+                        >
+                            <div
+                                style={{
+                                    width: i <= slideIndex ? '100%' : '0%',
+                                    height: '100%',
+                                    background: '#ffffff',
+                                    transition: 'width 0.3s ease',
+                                }}
+                            />
                         </div>
                     ))}
                 </div>
 
+                {/* Top Controls */}
                 {slideIndex > 0 && (
                     <button
                         type="button"
                         aria-label="Previous slide"
-                        onClick={prevSlide}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setSlideIndex((prev) => Math.max(0, prev - 1));
+                        }}
                         style={{
                             position: 'absolute',
-                            top: 22,
-                            left: 12,
-                            background: 'rgba(0,0,0,0.35)',
-                            border: 'none',
+                            top: 26,
+                            left: 14,
+                            background: 'rgba(0,0,0,0.38)',
+                            border: '1px solid rgba(255,255,255,0.15)',
                             color: 'white',
-                            width: '44px',
-                            height: '44px',
+                            width: '40px',
+                            height: '40px',
                             borderRadius: '50%',
                             cursor: 'pointer',
                             zIndex: 20,
@@ -168,16 +283,19 @@ export default function WrappedModal({ stats, friendsData, onClose, isFestival }
                 <button
                     type="button"
                     aria-label="Close Wrapped"
-                    onClick={(e) => { e.stopPropagation(); onClose(); }}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onClose();
+                    }}
                     style={{
                         position: 'absolute',
-                        top: 22,
-                        right: 12,
-                        background: 'rgba(0,0,0,0.35)',
-                        border: 'none',
+                        top: 26,
+                        right: 14,
+                        background: 'rgba(0,0,0,0.38)',
+                        border: '1px solid rgba(255,255,255,0.15)',
                         color: 'white',
-                        width: '44px',
-                        height: '44px',
+                        width: '40px',
+                        height: '40px',
                         borderRadius: '50%',
                         display: 'flex',
                         alignItems: 'center',
@@ -186,288 +304,482 @@ export default function WrappedModal({ stats, friendsData, onClose, isFestival }
                         zIndex: 20,
                     }}
                 >
-                    <FaTimes size={18} />
+                    <FaTimes size={16} />
                 </button>
 
                 {/* FESTIVAL WRAPPED SLIDES */}
                 {isFestival ? (
                     <>
-                        {/* Slide 0: Intro */}
                         {slideIndex === 0 && (
-                            <div className="slide-content animate-slide-up">
-                                <h1 style={{ fontSize: '3rem', fontWeight: 900, marginBottom: '20px' }}>FESTIVAL<br />WRAPPED</h1>
-                                <p style={{ fontSize: '1.2rem' }}>What a weekend!</p>
-                                <div style={{ fontSize: '4rem', margin: '40px 0' }}>🎉</div>
-                                <p>Tap to see your epic festival story</p>
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <img
+                                    src="/logo-main.png"
+                                    alt="Herd Search"
+                                    style={{ width: '76px', height: '76px', borderRadius: '18px', marginBottom: '20px', boxShadow: '0 8px 24px rgba(0,0,0,0.4)' }}
+                                />
+                                <div style={{ fontSize: '0.82rem', fontWeight: 700, letterSpacing: '2px', textTransform: 'uppercase', color: '#03dac6', marginBottom: '10px' }}>
+                                    Herd Search Presents
+                                </div>
+                                <h1 style={{ fontSize: '2.7rem', fontWeight: 900, margin: '0 0 14px', lineHeight: 1.05 }}>
+                                    FESTIVAL<br />WRAPPED
+                                </h1>
+                                <p style={{ fontSize: '1.05rem', color: 'rgba(255,255,255,0.88)', margin: '0 0 28px' }}>
+                                    Your weekend stages, stats &amp; squad highlights.
+                                </p>
+                                <span
+                                    style={{
+                                        display: 'inline-block',
+                                        padding: '8px 18px',
+                                        borderRadius: '999px',
+                                        background: 'rgba(255,255,255,0.14)',
+                                        fontSize: '0.85rem',
+                                        fontWeight: 600,
+                                    }}
+                                >
+                                    Tap to continue →
+                                </span>
                             </div>
                         )}
 
-                        {/* Slide 1: Top 5 Places */}
                         {slideIndex === 1 && (
-                            <div className="slide-content animate-slide-up">
-                                <h2 style={{ fontSize: '1.5rem', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '30px' }}>Your Top 5 Spots</h2>
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <div style={{ fontSize: '0.78rem', letterSpacing: '2px', textTransform: 'uppercase', color: '#03dac6', fontWeight: 700, marginBottom: '6px' }}>
+                                    Festival Stages
+                                </div>
+                                <h2 style={{ fontSize: '1.7rem', fontWeight: 800, margin: '0 0 20px' }}>Your Top 5 Spots</h2>
                                 {top5Spots.length > 0 ? (
-                                    top5Spots.map((area, index) => (
-                                        <div key={area.name} style={{
-                                            background: 'rgba(255,255,255,0.1)',
-                                            padding: '15px 20px',
-                                            borderRadius: '12px',
-                                            marginBottom: '10px',
-                                            display: 'flex',
-                                            justifyContent: 'space-between',
-                                            alignItems: 'center'
-                                        }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                                                <div style={{
-                                                    fontSize: '1.5rem',
-                                                    fontWeight: 'bold',
-                                                    width: '30px',
-                                                    opacity: index === 0 ? 1 : 0.7
-                                                }}>
-                                                    {index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `${index + 1}.`}
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
+                                        {top5Spots.map((area, index) => {
+                                            const logo = getAreaLogo(area.name);
+                                            const pct = Math.max(14, Math.round((area.timeMs / maxSpotTime) * 100));
+                                            return (
+                                                <div
+                                                    key={area.name}
+                                                    style={{
+                                                        background: index === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.24)',
+                                                        border: index === 0 ? '1px solid rgba(253,187,45,0.55)' : '1px solid rgba(255,255,255,0.1)',
+                                                        padding: '12px 14px',
+                                                        borderRadius: '14px',
+                                                        boxSizing: 'border-box',
+                                                    }}
+                                                >
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                                                            <span style={{ fontSize: '1.15rem', width: '24px', flexShrink: 0 }}>
+                                                                {index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `${index + 1}.`}
+                                                            </span>
+                                                            {logo && (
+                                                                <img
+                                                                    src={logo}
+                                                                    alt={area.name}
+                                                                    style={{ width: '30px', height: '30px', objectFit: 'contain', borderRadius: '6px', flexShrink: 0 }}
+                                                                />
+                                                            )}
+                                                            <span style={{ fontWeight: 700, fontSize: index === 0 ? '1.05rem' : '0.94rem', textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                {area.name}
+                                                            </span>
+                                                        </div>
+                                                        <span style={{ fontWeight: 700, fontSize: '0.85rem', color: '#03dac6', flexShrink: 0 }}>
+                                                            {formatDuration(area.timeMs)}
+                                                        </span>
+                                                    </div>
+                                                    <div style={{ height: '5px', borderRadius: '999px', background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+                                                        <div
+                                                            style={{
+                                                                width: `${pct}%`,
+                                                                height: '100%',
+                                                                borderRadius: '999px',
+                                                                background: index === 0 ? 'linear-gradient(90deg, #fdbb2d, #03dac6)' : 'rgba(255,255,255,0.65)',
+                                                            }}
+                                                        />
+                                                    </div>
                                                 </div>
-                                                <div style={{ textAlign: 'left' }}>
-                                                    <div style={{ fontWeight: 'bold', fontSize: index === 0 ? '1.2rem' : '1rem' }}>{area.name}</div>
-                                                </div>
-                                            </div>
-                                            <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{formatDuration(area.timeMs)}</div>
-                                        </div>
-                                    ))
+                                            );
+                                        })}
+                                    </div>
                                 ) : (
-                                    <div style={{ marginTop: '40px' }}>
-                                        <div style={{ fontSize: '4rem', marginBottom: '20px' }}>🏃‍♂️</div>
-                                        <p style={{ fontSize: '1.2rem' }}>You were a true wanderer!<br />You explored the Wilds all weekend.</p>
+                                    <div style={{ padding: '24px 0' }}>
+                                        <div style={{ fontSize: '3.5rem', marginBottom: '12px' }}>🗺️</div>
+                                        <p style={{ fontSize: '1.05rem', color: 'rgba(255,255,255,0.88)' }}>
+                                            Check in at stages during the festival to unlock your Top 5 spots!
+                                        </p>
                                     </div>
                                 )}
                             </div>
                         )}
 
-                        {/* Slides 2-5: Daily Highlights */}
+                        {/* Daily Highlight Slides */}
                         {activeDays.map((day, dayIndex) => {
-                            if (slideIndex === 2 + dayIndex) {
-                                const dayTopAreas = Object.entries(day.areasVisited)
-                                    .map(([name, timeMs]) => ({ name: name.replace(/_/g, '.'), timeMs }))
-                                    .sort((a, b) => b.timeMs - a.timeMs)
-                                    .slice(0, 3);
+                            if (slideIndex !== 2 + dayIndex) return null;
 
-                                const dayTopFriend = Object.entries(day.friendsProximity)
-                                    .map(([uid, timeMs]) => ({ uid, timeMs }))
-                                    .sort((a, b) => b.timeMs - a.timeMs)[0];
+                            const dayTopAreas = Object.entries(day.areasVisited || {})
+                                .map(([name, timeMs]) => ({ name: name.replace(/_/g, '.'), timeMs }))
+                                .filter((a) => a.timeMs > 0 && isRealFestivalArea(a.name))
+                                .sort((a, b) => b.timeMs - a.timeMs)
+                                .slice(0, 3);
 
-                                const dayTopFriendData = dayTopFriend ? friendsData.find(f => f.uid === dayTopFriend.uid) : null;
+                            const dayFriends = Object.entries(day.friendsProximity || {})
+                                .map(([uid, timeMs]) => ({ uid, timeMs }))
+                                .filter((f) => f.timeMs > 0 && !IGNORED_FRIEND_KEYS.has(f.uid.trim().toLowerCase()))
+                                .sort((a, b) => b.timeMs - a.timeMs);
 
-                                return (
-                                    <div key={day.dayName} className="slide-content animate-slide-up">
-                                        <h2 style={{ fontSize: '2rem', fontWeight: 'bold', marginBottom: '10px' }}>{day.dayName}</h2>
-                                        <div style={{ fontSize: '0.9rem', opacity: 0.8, marginBottom: '30px' }}>
-                                            {formatDuration(day.totalTimeActiveMs)} active
-                                        </div>
+                            const dayTopFriend =
+                                dayFriends.find((entry) => friendsData.some((f) => f.uid === entry.uid)) ||
+                                dayFriends[0] ||
+                                null;
+                            const dayTopFriendData = dayTopFriend
+                                ? friendsData.find((f) => f.uid === dayTopFriend.uid)
+                                : null;
 
-                                        {dayTopAreas.length > 0 && (
-                                            <>
-                                                <div style={{ fontSize: '0.9rem', textTransform: 'uppercase', opacity: 0.7, marginBottom: '15px' }}>Top Spots</div>
-                                                {dayTopAreas.map((area, i) => (
-                                                    <div key={area.name} style={{
-                                                        background: 'rgba(255,255,255,0.1)',
-                                                        padding: '12px 15px',
-                                                        borderRadius: '10px',
-                                                        marginBottom: '8px',
-                                                        display: 'flex',
-                                                        justifyContent: 'space-between'
-                                                    }}>
-                                                        <span>{i === 0 ? '🎯 ' : ''}{area.name}</span>
-                                                        <span style={{ opacity: 0.8 }}>{formatDuration(area.timeMs)}</span>
-                                                    </div>
-                                                ))}
-                                            </>
-                                        )}
-
-                                        {dayTopFriendData && (
-                                            <div style={{ marginTop: '20px', padding: '15px', background: 'rgba(255,255,255,0.1)', borderRadius: '10px' }}>
-                                                <div style={{ fontSize: '0.8rem', opacity: 0.7, marginBottom: '8px' }}>With</div>
-                                                <div style={{ fontWeight: 'bold' }}>{dayTopFriendData.displayName} 👯‍♀️</div>
-                                                <div style={{ fontSize: '0.9rem', marginTop: '5px' }}>{formatDuration(dayTopFriend.timeMs)}</div>
-                                            </div>
-                                        )}
+                            return (
+                                <div key={day.dayName} className="slide-content" style={{ width: '100%' }}>
+                                    <div style={{ fontSize: '0.78rem', letterSpacing: '2px', textTransform: 'uppercase', color: '#03dac6', fontWeight: 700 }}>
+                                        Daily Highlight
                                     </div>
-                                );
-                            }
-                            return null;
+                                    <h2 style={{ fontSize: '2.1rem', fontWeight: 900, margin: '4px 0 6px' }}>{day.dayName}</h2>
+                                    <div style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.8)', marginBottom: '22px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                        <FaClock size={12} /> {formatDuration(day.totalTimeActiveMs)} active
+                                    </div>
+
+                                    {dayTopAreas.length > 0 && (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+                                            {dayTopAreas.map((area, i) => {
+                                                const logo = getAreaLogo(area.name);
+                                                return (
+                                                    <div
+                                                        key={area.name}
+                                                        style={{
+                                                            background: 'rgba(0,0,0,0.25)',
+                                                            border: '1px solid rgba(255,255,255,0.12)',
+                                                            padding: '12px 14px',
+                                                            borderRadius: '12px',
+                                                            display: 'flex',
+                                                            justifyContent: 'space-between',
+                                                            alignItems: 'center',
+                                                        }}
+                                                    >
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                                            {logo ? (
+                                                                <img src={logo} alt={area.name} style={{ width: '28px', height: '28px', objectFit: 'contain' }} />
+                                                            ) : (
+                                                                <span>{i === 0 ? '🎯' : '📍'}</span>
+                                                            )}
+                                                            <span style={{ fontWeight: 700 }}>{area.name}</span>
+                                                        </div>
+                                                        <span style={{ color: '#03dac6', fontWeight: 700, fontSize: '0.85rem' }}>{formatDuration(area.timeMs)}</span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+
+                                    {dayTopFriendData && dayTopFriend && (
+                                        <div
+                                            style={{
+                                                padding: '14px',
+                                                background: 'rgba(255,255,255,0.12)',
+                                                borderRadius: '14px',
+                                                border: '1px solid rgba(255,255,255,0.16)',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                gap: '12px',
+                                            }}
+                                        >
+                                            <img
+                                                src={getAvatarUrl(dayTopFriendData.photoURL, dayTopFriendData.displayName)}
+                                                alt={dayTopFriendData.displayName || 'Friend'}
+                                                style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #fdbb2d' }}
+                                            />
+                                            <div style={{ textAlign: 'left' }}>
+                                                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'rgba(255,255,255,0.75)' }}>
+                                                    Most Time With
+                                                </div>
+                                                <div style={{ fontWeight: 800, fontSize: '1rem' }}>
+                                                    {dayTopFriendData.displayName} • {formatDuration(dayTopFriend.timeMs)}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            );
                         })}
 
-                        {/* Slide after days: Squad Bestie */}
+                        {/* Festival Bestie Slide */}
                         {slideIndex === 2 + activeDays.length && (
-                            <div className="slide-content animate-slide-up">
-                                <h2 style={{ fontSize: '1.5rem', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '40px' }}>Festival Bestie</h2>
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <div style={{ fontSize: '0.78rem', letterSpacing: '2px', textTransform: 'uppercase', color: '#fdbb2d', fontWeight: 700, marginBottom: '6px' }}>
+                                    When With Your Herd
+                                </div>
+                                <h2 style={{ fontSize: '1.7rem', fontWeight: 800, margin: '0 0 28px' }}>Festival Bestie</h2>
 
                                 {topFriend ? (
                                     <>
-                                        <div style={{
-                                            position: 'relative',
-                                            margin: '0 auto 30px',
-                                            width: '150px'
-                                        }}>
-                                            <img src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)} style={{ width: '150px', height: '150px', borderRadius: '50%', border: '4px solid #fdbb2d' }} />
-                                            <div style={{ position: 'absolute', bottom: 0, right: 0, fontSize: '40px' }}>👯‍♀️</div>
+                                        <div style={{ position: 'relative', margin: '0 auto 22px', width: '144px', height: '144px' }}>
+                                            <img
+                                                src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)}
+                                                alt={topFriendName}
+                                                style={{
+                                                    width: '144px',
+                                                    height: '144px',
+                                                    borderRadius: '50%',
+                                                    objectFit: 'cover',
+                                                    border: '4px solid #fdbb2d',
+                                                    boxShadow: '0 0 30px rgba(253,187,45,0.45)',
+                                                }}
+                                            />
+                                            <div style={{ position: 'absolute', bottom: 0, right: 0, fontSize: '34px' }}>👯‍♀️</div>
                                         </div>
 
-                                        <h1 style={{ fontSize: '2.5rem', fontWeight: 'bold' }}>{topFriendName}</h1>
-                                        <p style={{ fontSize: '1.2rem', marginTop: '20px' }}>Together for<br /><strong>{formatDuration(topFriendTime)}</strong></p>
-                                        <p style={{ fontSize: '0.9rem', opacity: 0.8, marginTop: '20px' }}>Inseparable all weekend! 🎊</p>
+                                        <h1 style={{ fontSize: '2.1rem', fontWeight: 900, margin: '0 0 10px' }}>{topFriendName}</h1>
+                                        <p style={{ fontSize: '1.05rem', margin: 0, color: 'rgba(255,255,255,0.9)' }}>
+                                            Together for <strong style={{ color: '#03dac6' }}>{formatDuration(topFriendTime)}</strong>
+                                        </p>
                                     </>
                                 ) : (
-                                    <>
-                                        <FaUserFriends size={100} style={{ margin: '40px 0' }} />
-                                        <p>You were a free spirit this weekend!</p>
-                                    </>
+                                    <div style={{ padding: '20px 0' }}>
+                                        <FaUserFriends size={76} style={{ marginBottom: '18px', opacity: 0.85 }} />
+                                        <p style={{ fontSize: '1.05rem' }}>You were a solo explorer this weekend!</p>
+                                    </div>
                                 )}
                             </div>
                         )}
 
-                        {/* Slide after bestie: Final Recap */}
+                        {/* Final Festival Recap */}
                         {slideIndex === 3 + activeDays.length && (
-                            <div className="slide-content animate-slide-up">
-                                <h2 style={{ fontSize: '2rem', marginBottom: '30px' }}>The Recap</h2>
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <div style={{ fontSize: '0.78rem', letterSpacing: '2px', textTransform: 'uppercase', color: '#03dac6', fontWeight: 700, marginBottom: '4px' }}>
+                                    Beat-Herder Weekend
+                                </div>
+                                <h2 style={{ fontSize: '1.9rem', fontWeight: 900, margin: '0 0 20px' }}>The Recap</h2>
 
-                                <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', padding: '20px', borderRadius: '15px', width: '100%', marginBottom: '15px' }}>
-                                    <div style={{ fontSize: '0.9rem', textTransform: 'uppercase', opacity: 0.7 }}>Total Festival Time</div>
-                                    <div style={{ fontSize: '2rem', fontWeight: 'bold' }}>{formatDuration(stats.totalTimeActiveMs)}</div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
+                                    <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.14)', padding: '16px', borderRadius: '16px', width: '100%', boxSizing: 'border-box' }}>
+                                        <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'rgba(255,255,255,0.75)' }}>
+                                            Total Active Time
+                                        </div>
+                                        <div style={{ fontSize: '1.8rem', fontWeight: 900, marginTop: '4px' }}>
+                                            {formatDuration(stats.totalTimeActiveMs)}
+                                        </div>
+                                    </div>
+
+                                    <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.14)', padding: '16px', borderRadius: '16px', width: '100%', boxSizing: 'border-box' }}>
+                                        <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'rgba(255,255,255,0.75)' }}>
+                                            Top Festival Spot
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', marginTop: '6px' }}>
+                                            {topSpotLogo && <img src={topSpotLogo} alt={topSpot?.name || ''} style={{ width: '34px', height: '34px', objectFit: 'contain' }} />}
+                                            <span style={{ fontSize: '1.4rem', fontWeight: 800 }}>
+                                                {topSpot?.name || 'Exploring the Festival'}
+                                            </span>
+                                        </div>
+                                        {topSpot && (
+                                            <div style={{ fontSize: '0.88rem', color: '#03dac6', fontWeight: 700, marginTop: '4px' }}>
+                                                {formatDuration(topSpot.timeMs)}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.14)', padding: '16px', borderRadius: '16px', width: '100%', boxSizing: 'border-box' }}>
+                                        <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'rgba(255,255,255,0.75)' }}>
+                                            Festival Bestie
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', marginTop: '6px' }}>
+                                            {topFriend && (
+                                                <img
+                                                    src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)}
+                                                    alt={topFriendName}
+                                                    style={{ width: '32px', height: '32px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #fdbb2d' }}
+                                                />
+                                            )}
+                                            <span style={{ fontSize: '1.35rem', fontWeight: 800 }}>{topFriendName}</span>
+                                        </div>
+                                    </div>
                                 </div>
 
-                                <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', padding: '20px', borderRadius: '15px', width: '100%', marginBottom: '15px' }}>
-                                    <div style={{ fontSize: '0.9rem', textTransform: 'uppercase', opacity: 0.7 }}>Top Spot</div>
-                                    <div style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{topSpot?.name || "The Wilds"}</div>
-                                    {topSpot && <div style={{ fontSize: '1rem', marginTop: '5px' }}>{formatDuration(topSpot.timeMs)}</div>}
-                                </div>
-
-                                <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', padding: '20px', borderRadius: '15px', width: '100%', marginBottom: '15px' }}>
-                                    <div style={{ fontSize: '0.9rem', textTransform: 'uppercase', opacity: 0.7 }}>Festival Bestie</div>
-                                    <div style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{topFriendName}</div>
-                                </div>
-
-                                <p style={{ marginTop: '20px', fontSize: '1.1rem', fontStyle: 'italic' }}>What a legendary weekend! 🎉</p>
+                                <p style={{ marginTop: '18px', marginBottom: 0, fontSize: '0.95rem', color: 'rgba(255,255,255,0.85)' }}>
+                                    What a legendary weekend! 🎉
+                                </p>
                             </div>
                         )}
                     </>
                 ) : (
-                    // DAILY WRAPPED SLIDES (original 4 slides)
+                    /* DAILY WRAPPED SLIDES */
                     <>
-                        {/* Slide 0: Intro */}
                         {slideIndex === 0 && (
-                            <div className="slide-content animate-slide-up">
-                                <h1 style={{ fontSize: '3rem', fontWeight: 900, marginBottom: '20px' }}>{dayName}<br />WRAPPED</h1>
-                                <p style={{ fontSize: '1.2rem' }}>You had a wild one!</p>
-                                <div style={{ fontSize: '4rem', margin: '40px 0' }}>🎉</div>
-                                <p>Tap to see your stats</p>
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <img
+                                    src="/logo-main.png"
+                                    alt="Herd Search"
+                                    style={{ width: '70px', height: '70px', borderRadius: '16px', marginBottom: '18px' }}
+                                />
+                                <h1 style={{ fontSize: '2.6rem', fontWeight: 900, margin: '0 0 12px', lineHeight: 1.05 }}>
+                                    {dayName}<br />WRAPPED
+                                </h1>
+                                <p style={{ fontSize: '1.05rem', color: 'rgba(255,255,255,0.88)', marginBottom: '26px' }}>
+                                    Here&apos;s where the music took you!
+                                </p>
+                                <span style={{ display: 'inline-block', padding: '8px 18px', borderRadius: '999px', background: 'rgba(255,255,255,0.14)', fontSize: '0.85rem', fontWeight: 600 }}>
+                                    Tap to view stats →
+                                </span>
                             </div>
                         )}
 
-                        {/* Slide 1: Top Spot */}
                         {slideIndex === 1 && (
-                            <div className="slide-content animate-slide-up">
-                                <h2 style={{ fontSize: '1.5rem', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '40px' }}>Your Vibe Place</h2>
-                                <div style={{
-                                    width: '200px',
-                                    height: '200px',
-                                    background: 'rgba(255,255,255,0.1)',
-                                    borderRadius: '50%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    margin: '0 auto 30px'
-                                }}>
-                                    <FaMapMarkerAlt size={80} color="#fdbb2d" />
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <div style={{ fontSize: '0.78rem', letterSpacing: '2px', textTransform: 'uppercase', color: '#03dac6', fontWeight: 700, marginBottom: '6px' }}>
+                                    Most Visited Stage
+                                </div>
+                                <h2 style={{ fontSize: '1.65rem', fontWeight: 800, margin: '0 0 24px' }}>Your Vibe Place</h2>
+                                <div
+                                    style={{
+                                        width: '148px',
+                                        height: '148px',
+                                        background: 'rgba(255,255,255,0.1)',
+                                        border: '2px solid rgba(253,187,45,0.45)',
+                                        borderRadius: '50%',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        margin: '0 auto 22px',
+                                        padding: '18px',
+                                        boxSizing: 'border-box',
+                                    }}
+                                >
+                                    {topSpotLogo ? (
+                                        <img src={topSpotLogo} alt={topSpot?.name || ''} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                                    ) : (
+                                        <FaMapMarkerAlt size={64} color="#fdbb2d" />
+                                    )}
                                 </div>
 
                                 {topSpot ? (
                                     <>
-                                        <h1 style={{ fontSize: '2.5rem', fontWeight: 'bold' }}>{topSpot.name}</h1>
-                                        <p style={{ fontSize: '1.2rem', marginTop: '10px' }}>You spent <strong>{formatDuration(topSpot.timeMs)}</strong> here.</p>
+                                        <h1 style={{ fontSize: '2.1rem', fontWeight: 900, margin: '0 0 8px' }}>{topSpot.name}</h1>
+                                        <p style={{ fontSize: '1rem', margin: 0 }}>
+                                            You spent <strong style={{ color: '#03dac6' }}>{formatDuration(topSpot.timeMs)}</strong> here.
+                                        </p>
                                     </>
                                 ) : (
-                                    <p>You wandered the Wilds mostly!</p>
+                                    <p style={{ fontSize: '1rem', color: 'rgba(255,255,255,0.85)' }}>
+                                        No stage check-ins recorded yet on {dayName}.
+                                    </p>
                                 )}
 
-                                <div style={{ marginTop: '30px' }}>
-                                    {stats.topAreas.slice(1, 3).map(area => (
-                                        <div key={area.name} style={{ margin: '10px 0', opacity: 0.8 }}>
-                                            {area.name}: {formatDuration(area.timeMs)}
-                                        </div>
-                                    ))}
-                                </div>
+                                {filteredAreas.length > 1 && (
+                                    <div style={{ marginTop: '22px', display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+                                        {filteredAreas.slice(1, 3).map((area, idx) => (
+                                            <div
+                                                key={area.name}
+                                                style={{
+                                                    background: 'rgba(0,0,0,0.24)',
+                                                    borderRadius: '10px',
+                                                    padding: '10px 14px',
+                                                    display: 'flex',
+                                                    justifyContent: 'space-between',
+                                                    fontSize: '0.9rem',
+                                                }}
+                                            >
+                                                <span>#{idx + 2} {area.name}</span>
+                                                <strong style={{ color: '#03dac6' }}>{formatDuration(area.timeMs)}</strong>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
                         )}
 
-                        {/* Slide 2: Squad Bestie */}
                         {slideIndex === 2 && (
-                            <div className="slide-content animate-slide-up">
-                                <h2 style={{ fontSize: '1.5rem', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '40px' }}>Squad Bestie</h2>
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <div style={{ fontSize: '0.78rem', letterSpacing: '2px', textTransform: 'uppercase', color: '#fdbb2d', fontWeight: 700, marginBottom: '6px' }}>
+                                    When With Your Herd
+                                </div>
+                                <h2 style={{ fontSize: '1.65rem', fontWeight: 800, margin: '0 0 26px' }}>Squad Bestie</h2>
 
                                 {topFriend ? (
                                     <>
-                                        <div style={{
-                                            position: 'relative',
-                                            margin: '0 auto 30px',
-                                            width: '150px'
-                                        }}>
-                                            <img src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)} style={{ width: '150px', height: '150px', borderRadius: '50%', border: '4px solid #fdbb2d' }} />
-                                            <div style={{ position: 'absolute', bottom: 0, right: 0, fontSize: '40px' }}>👯‍♀️</div>
+                                        <div style={{ position: 'relative', margin: '0 auto 22px', width: '144px', height: '144px' }}>
+                                            <img
+                                                src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)}
+                                                alt={topFriendName}
+                                                style={{
+                                                    width: '144px',
+                                                    height: '144px',
+                                                    borderRadius: '50%',
+                                                    objectFit: 'cover',
+                                                    border: '4px solid #fdbb2d',
+                                                    boxShadow: '0 0 26px rgba(253,187,45,0.4)',
+                                                }}
+                                            />
+                                            <div style={{ position: 'absolute', bottom: 0, right: 0, fontSize: '34px' }}>👯‍♀️</div>
                                         </div>
 
-                                        <h1 style={{ fontSize: '2.5rem', fontWeight: 'bold' }}>{topFriendName}</h1>
-                                        <p style={{ fontSize: '1.2rem', marginTop: '20px' }}>Stuck together like glue for<br /><strong>{formatDuration(topFriendTime)}</strong></p>
+                                        <h1 style={{ fontSize: '2.1rem', fontWeight: 900, margin: '0 0 10px' }}>{topFriendName}</h1>
+                                        <p style={{ fontSize: '1.05rem', margin: 0 }}>
+                                            Stuck together for <strong style={{ color: '#03dac6' }}>{formatDuration(topFriendTime)}</strong>
+                                        </p>
                                     </>
                                 ) : (
-                                    <>
-                                        <FaUserFriends size={100} style={{ margin: '40px 0' }} />
-                                        <p>{isToday ? "You were a lone wolf today!" : `You were a lone wolf on ${dayName}!`}</p>
-                                    </>
+                                    <div style={{ padding: '20px 0' }}>
+                                        <FaUserFriends size={76} style={{ marginBottom: '18px', opacity: 0.85 }} />
+                                        <p style={{ fontSize: '1.05rem' }}>
+                                            {isToday ? 'You were flying solo today!' : `You were flying solo on ${dayName}!`}
+                                        </p>
+                                    </div>
                                 )}
                             </div>
                         )}
 
-                        {/* Slide 3: Summary */}
                         {slideIndex === 3 && (
-                            <div className="slide-content animate-slide-up">
-                                <h2 style={{ fontSize: '2rem', marginBottom: '30px' }}>The Recap</h2>
-
-                                <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', padding: '20px', borderRadius: '15px', width: '100%', marginBottom: '15px' }}>
-                                    <div style={{ fontSize: '0.9rem', textTransform: 'uppercase', opacity: 0.7 }}>Total Time Active</div>
-                                    <div style={{ fontSize: '2rem', fontWeight: 'bold' }}>{formatDuration(stats.totalTimeActiveMs)}</div>
+                            <div className="slide-content" style={{ width: '100%' }}>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#fdbb2d', fontSize: '0.82rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '1.5px', marginBottom: '6px' }}>
+                                    <FaCrown size={13} /> Daily Recap
                                 </div>
+                                <h2 style={{ fontSize: '1.9rem', fontWeight: 900, margin: '0 0 20px' }}>{dayName} Summary</h2>
 
-                                <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', padding: '20px', borderRadius: '15px', width: '100%', marginBottom: '15px' }}>
-                                    <div style={{ fontSize: '0.9rem', textTransform: 'uppercase', opacity: 0.7 }}>Favorite Spot</div>
-                                    <div style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{topSpot?.name || "The Wilds"}</div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
+                                    <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.14)', padding: '16px', borderRadius: '16px', width: '100%', boxSizing: 'border-box' }}>
+                                        <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'rgba(255,255,255,0.75)' }}>
+                                            Active Festival Time
+                                        </div>
+                                        <div style={{ fontSize: '1.75rem', fontWeight: 900, marginTop: '4px' }}>
+                                            {formatDuration(stats.totalTimeActiveMs)}
+                                        </div>
+                                    </div>
+
+                                    <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.14)', padding: '16px', borderRadius: '16px', width: '100%', boxSizing: 'border-box' }}>
+                                        <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'rgba(255,255,255,0.75)' }}>
+                                            Favourite Spot
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', marginTop: '6px' }}>
+                                            {topSpotLogo && <img src={topSpotLogo} alt={topSpot?.name || ''} style={{ width: '32px', height: '32px', objectFit: 'contain' }} />}
+                                            <span style={{ fontSize: '1.35rem', fontWeight: 800 }}>
+                                                {topSpot?.name || 'Exploring the Festival'}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.14)', padding: '16px', borderRadius: '16px', width: '100%', boxSizing: 'border-box' }}>
+                                        <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'rgba(255,255,255,0.75)' }}>
+                                            Bestie
+                                        </div>
+                                        <div style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: '4px' }}>
+                                            {topFriendName}
+                                        </div>
+                                    </div>
                                 </div>
-
-                                <div className="stat-card" style={{ background: 'rgba(255,255,255,0.1)', padding: '20px', borderRadius: '15px', width: '100%', marginBottom: '15px' }}>
-                                    <div style={{ fontSize: '0.9rem', textTransform: 'uppercase', opacity: 0.7 }}>Bestie</div>
-                                    <div style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{topFriendName}</div>
-                                </div>
-
-                                <p style={{ marginTop: '20px', fontSize: '0.9rem', fontStyle: 'italic' }}>
-                                    {isToday ? "See you tomorrow!" : `Thanks for checking out ${dayName}!`}
-                                </p>
                             </div>
                         )}
                     </>
                 )}
 
+                {/* Bottom slide counter hint */}
+                <div style={{ marginTop: '22px', fontSize: '0.75rem', color: 'rgba(255,255,255,0.6)' }}>
+                    {slideIndex + 1} / {totalSlides} • Tap left/right to navigate
+                </div>
             </div>
-            <style>{`
-        .animate-slide-up {
-          animation: slideUp 0.5s ease-out;
-        }
-        @keyframes slideUp {
-          from { opacity: 0; transform: translateY(20px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes fillBar {
-          from { width: 0%; }
-          to { width: 100%; }
-        }
-      `}</style>
         </div>
     );
-}
+};
+
+export default WrappedModal;

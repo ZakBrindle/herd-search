@@ -11,7 +11,7 @@ import { getAvatarUrl } from './utils/userUtils';
 import {
   GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult
 } from "firebase/auth";
-import { useAuth, type UserData, type Tier, type Point } from './contexts/AuthContext';
+import { useAuth, type UserData, type Point } from './contexts/AuthContext';
 import SupportSystem from './components/SupportSystem';
 import {
   doc, onSnapshot, setDoc, getDoc, updateDoc, collection,
@@ -29,6 +29,8 @@ import NotificationPromptModal from './components/modals/NotificationPromptModal
 import NotificationSettingsCard from './components/NotificationSettingsCard';
 import MapPinsLayer from './components/MapPinsLayer';
 import MapActionModal from './components/modals/MapActionModal';
+import DevSuiteModal from './components/modals/DevSuiteModal';
+import { isPrimaryDevUser } from './utils/devAccess';
 import {
   getPartyhatImg,
   getTrafficconeImg,
@@ -773,8 +775,8 @@ export default function App() {
       const delta = now - statsRef.current.lastUpdate;
       statsRef.current.lastUpdate = now;
 
-      // Find Current Area
-      let foundArea = 'The Wilds';
+      // Find Current Area (only log real festival zones — never log 'The Wilds' / 'Out of bounds')
+      let foundArea: string | null = null;
       if (userData.location) {
         for (const area of areas) {
           if (isPointInPolygon(userData.location, area.polygon)) {
@@ -785,12 +787,14 @@ export default function App() {
       }
 
       // Update Pending Stats
-      statsRef.current.pendingAreas[foundArea] = (statsRef.current.pendingAreas[foundArea] || 0) + delta;
-      statsRef.current.totalTime += delta;
+      if (foundArea && !['out of bounds', 'the wilds', 'unknown'].includes(foundArea.toLowerCase())) {
+        statsRef.current.pendingAreas[foundArea] = (statsRef.current.pendingAreas[foundArea] || 0) + delta;
+        statsRef.current.totalTime += delta;
+      }
 
-      // Log Friends Proximity
-      friendsData.forEach((friend: any) => {
-        if (friend.squadId === userData.squadId && friend.location && userData.location) {
+      // Log Friends Proximity (strictly real friends, never self or 'alone')
+      friendsData.forEach((friend: UserData) => {
+        if (friend.uid !== userData.uid && friend.squadId === userData.squadId && friend.location && userData.location) {
           const dx = friend.location.x - userData.location.x;
           const dy = friend.location.y - userData.location.y;
           const dist = Math.sqrt(dx * dx + dy * dy);
@@ -963,7 +967,6 @@ export default function App() {
   const [showPersonaliseModal, setShowPersonaliseModal] = useState(false);
   const [showUncompressedMapImages, setShowUncompressedMapImages] = useState(false);
   const [activeOverlays, setActiveOverlays] = useState<{ [key: string]: boolean }>({});
-  const [showOverlayConfig, setShowOverlayConfig] = useState(false);
   const [showHaloSkinModal, setShowHaloSkinModal] = useState(false);
   const [showPartyhatSkinModal, setShowPartyhatSkinModal] = useState(false);
   const [showTrafficconeSkinModal, setShowTrafficconeSkinModal] = useState(false);
@@ -977,6 +980,8 @@ export default function App() {
   const [showMapMenu, setShowMapMenu] = useState(false);
   const [isPlacingTent, setIsPlacingTent] = useState(false);
   const [mapActionModalMode, setMapActionModalMode] = useState<'tent' | 'vote' | null>(null);
+  const [showCustomiseProfile, setShowCustomiseProfile] = useState(false);
+  const isZakDev = isPrimaryDevUser(currentUser?.email, currentUser?.emailVerified);
 
   // Only cycle Profile avatar preview skins when the Profile tab is active (stops app-wide re-render storm!)
   useEffect(() => {
@@ -3973,10 +3978,26 @@ export default function App() {
             )
           )}
 
-          {activeTab === 'profile' && userData?.isDev && (
-            <div className="user-controls" onClick={() => setActiveModal('settings')} style={{ cursor: 'pointer' }}>
-              <FaCog size={24} color="var(--text-muted)" />
-            </div>
+          {activeTab === 'profile' && isZakDev && (
+            <button
+              type="button"
+              aria-label="Open Dev Suite"
+              className="user-controls"
+              onClick={() => setActiveModal('settings')}
+              style={{
+                cursor: 'pointer',
+                background: 'rgba(187, 134, 252, 0.12)',
+                border: '1px solid rgba(187, 134, 252, 0.35)',
+                borderRadius: '12px',
+                width: '44px',
+                height: '44px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <FaCog size={20} color="var(--primary)" />
+            </button>
           )}
 
           {activeTab !== 'profile' && (
@@ -4030,7 +4051,7 @@ export default function App() {
             <div className="dev-panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <h3>Developer Mode</h3>
-                <button onClick={() => setActiveModal('devStats')} className="btn" style={{ fontSize: '0.8rem', padding: '4px 8px', background: '#333' }}>📊 View Stats</button>
+                <button type="button" onClick={() => setShowDevStats(true)} className="btn" style={{ fontSize: '0.8rem', padding: '6px 10px', background: '#333', color: '#fff' }}>📊 View Stats</button>
               </div>
 
               <div style={{ marginBottom: '1rem' }}>
@@ -6123,20 +6144,44 @@ export default function App() {
 
                 </>
               )}
-              {/* Avatar Customisation Section */}
-              <div style={{ width: '100%', marginBottom: '2rem', boxSizing: 'border-box' }}>
-                <h3 style={{ fontSize: '1.1rem', marginBottom: '15px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FaGem color="var(--primary)" /> Customise Profile
-                </h3>
+              {/* Collapsible Avatar Customisation Section (keeps Profile crisp & scannable) */}
+              <div style={{ width: '100%', marginBottom: '1rem', boxSizing: 'border-box' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomiseProfile((prev) => !prev)}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '14px 16px',
+                    background: 'var(--bg-card)',
+                    border: showCustomiseProfile ? '1px solid rgba(187,134,252,0.45)' : '1px solid var(--border)',
+                    borderRadius: showCustomiseProfile ? '14px 14px 0 0' : '14px',
+                    color: '#fff',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <FaGem color="var(--primary)" size={16} />
+                    <div style={{ textAlign: 'left' }}>
+                      <div style={{ fontWeight: 700, fontSize: '1rem' }}>Customise Profile</div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Ring colours, hats, halos &amp; effects</div>
+                    </div>
+                  </div>
+                  <FaChevronDown style={{ color: 'var(--text-muted)', transform: showCustomiseProfile ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
+                </button>
 
+                {showCustomiseProfile && (
                 <div style={{
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '20px',
                   background: 'rgba(255,255,255,0.02)',
                   padding: '20px',
-                  borderRadius: '16px',
-                  border: '1px solid rgba(255,255,255,0.05)'
+                  borderRadius: '0 0 14px 14px',
+                  border: '1px solid rgba(187,134,252,0.35)',
+                  borderTop: 'none',
                 }}>
                   {/* Preview and Ring Colors Row */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
@@ -6293,8 +6338,9 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+                )}
               </div>
-              <hr style={{ borderColor: '#33333310', margin: '1rem 0', width: '100%' }} />
+              <hr style={{ borderColor: '#33333310', margin: '0.75rem 0', width: '100%' }} />
 
               {/* Live Location Toggle */}
               <div
@@ -6327,7 +6373,7 @@ export default function App() {
                   <h3 style={{ margin: 0, color: (userData?.useGps ?? true) ? '#03dac6' : 'white' }}>
                     Live Location
                   </h3>
-                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#888' }}>
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                     {(userData?.useGps ?? true)
                       ? "Active: Your location updates live as you move."
                       : "Tap to enable automatic GPS tracking."}
@@ -6339,10 +6385,19 @@ export default function App() {
                   )}
                 </div>
                 <div style={{
-                  width: '20px', height: '20px', borderRadius: '50%',
-                  backgroundColor: (userData?.useGps ?? true) ? '#03dac6' : '#333',
-                  border: '1px solid #555'
-                }} />
+                  width: '44px',
+                  height: '24px',
+                  borderRadius: '999px',
+                  padding: '2px',
+                  backgroundColor: (userData?.useGps ?? true) ? 'var(--secondary)' : '#444',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: (userData?.useGps ?? true) ? 'flex-end' : 'flex-start',
+                  transition: 'background-color 0.2s ease',
+                  flexShrink: 0,
+                }}>
+                  <div style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#fff' }} />
+                </div>
               </div>
 
               {/* Ghost Mode Toggle */}
@@ -6581,10 +6636,19 @@ export default function App() {
                       </p>
                     </div>
                     <div style={{
-                      width: '20px', height: '20px', borderRadius: '50%',
-                      backgroundColor: (!userData?.mapPreference || userData?.mapPreference === 'dynamic' || userData?.mapPreference === 'cartoon') ? '#03dac6' : '#333',
-                      border: '1px solid #555'
-                    }} />
+                      width: '44px',
+                      height: '24px',
+                      borderRadius: '999px',
+                      padding: '2px',
+                      backgroundColor: (!userData?.mapPreference || userData?.mapPreference === 'dynamic' || userData?.mapPreference === 'cartoon') ? 'var(--secondary)' : '#444',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: (!userData?.mapPreference || userData?.mapPreference === 'dynamic' || userData?.mapPreference === 'cartoon') ? 'flex-end' : 'flex-start',
+                      transition: 'background-color 0.2s ease',
+                      flexShrink: 0,
+                    }}>
+                      <div style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#fff' }} />
+                    </div>
                   </div>
 
                   {/* Subtle Show More arrow under Dynamic Map */}
@@ -6785,117 +6849,84 @@ export default function App() {
               <hr style={{ borderColor: '#33333310', margin: '1rem 0', width: '100%' }} />
 
 
-              {/* Stay Hydrated Section */}
-              <div style={{ width: '100%', marginBottom: '20px', boxSizing: 'border-box' }}>
-                <h3 style={{ fontSize: '1.1rem', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FaTint color="#4facfe" /> Stay Hydrated
+              {/* Compact 2-Column Festival Essentials (Water Taps & Med Tent side-by-side) */}
+              <div style={{ width: '100%', marginBottom: '1.25rem', boxSizing: 'border-box' }}>
+                <h3 style={{ fontSize: '1.05rem', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span>🏕️</span> Festival Essentials
                 </h3>
-                <div className="card" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '16px' }}>
-                  <img
-                    src="/WATER.png"
-                    alt="Hydration"
-                    style={{
-                      width: '120px',
-                      height: 'auto',
-                      borderRadius: '12px',
-                      marginBottom: '12px',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      alignSelf: 'center'
-                    }}
-                  />
-                  <p style={{ margin: '0 0 12px 0', fontSize: '0.9rem', color: '#ccc', lineHeight: '1.4' }}>
-                    It's going to be a big one! Remember to stay hydrated. Free water taps are scattered all around the festival site.
-                  </p>
-                  <button
-                    onClick={() => {
-                      if (waterMapExpiry && waterMapExpiry > Date.now()) {
-                        setWaterMapExpiry(null);
-                      } else {
-                        setWaterMapExpiry(Date.now() + 90000); // 90 seconds
-                        setMedTentMapExpiry(null); // Hide med tent
-                        setActiveTab('map');
-
-                        const lastShown = localStorage.getItem('lastHydrationAlert');
-                        const now = Date.now();
-                        const SIX_HOURS = 6 * 60 * 60 * 1000;
-
-                        if (!lastShown || (now - parseInt(lastShown)) > SIX_HOURS) {
-                          showAlert("Water taps are now highlighted on the map for 90 seconds!");
-                          localStorage.setItem('lastHydrationAlert', now.toString());
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  {/* Water Taps Card */}
+                  <div className="card" style={{ flexDirection: 'column', alignItems: 'center', padding: '14px 12px', textAlign: 'center', gap: '8px' }}>
+                    <img src="/WATER.png" alt="Water Taps" style={{ width: '58px', height: '58px', objectFit: 'contain', borderRadius: '10px' }} />
+                    <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#4facfe' }}>Water Taps</div>
+                    <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                      Free refill points around the site.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (waterMapExpiry && waterMapExpiry > Date.now()) {
+                          setWaterMapExpiry(null);
+                        } else {
+                          setWaterMapExpiry(Date.now() + 90000);
+                          setMedTentMapExpiry(null);
+                          setActiveTab('map');
                         }
-                      }
-                    }}
-                    className="btn btn-primary w-full"
-                    style={{
-                      background: (waterMapExpiry && waterMapExpiry > Date.now())
-                        ? 'linear-gradient(45deg, #757f9a 0%, #d7dde8 100%)'
-                        : 'linear-gradient(45deg, #4facfe 0%, #00f2fe 100%)',
-                      border: 'none',
-                      color: 'white',
-                      fontWeight: 'bold'
-                    }}
-                  >
-                    {(waterMapExpiry && waterMapExpiry > Date.now()) ? 'Hide Taps' : 'View Water Taps on Map'}
-                  </button>
+                      }}
+                      className="btn btn-primary w-full"
+                      style={{
+                        marginTop: 'auto',
+                        minHeight: '40px',
+                        padding: '8px 10px',
+                        fontSize: '0.78rem',
+                        background: (waterMapExpiry && waterMapExpiry > Date.now())
+                          ? '#444'
+                          : 'linear-gradient(45deg, #4facfe 0%, #00f2fe 100%)',
+                        color: (waterMapExpiry && waterMapExpiry > Date.now()) ? '#fff' : '#000',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {(waterMapExpiry && waterMapExpiry > Date.now()) ? 'Hide Taps' : 'View on Map'}
+                    </button>
+                  </div>
+
+                  {/* Med Tent Card */}
+                  <div className="card" style={{ flexDirection: 'column', alignItems: 'center', padding: '14px 12px', textAlign: 'center', gap: '8px' }}>
+                    <img src="/med-tent-icon.png" alt="Medical Tent" style={{ width: '58px', height: '58px', objectFit: 'contain', borderRadius: '10px' }} />
+                    <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#ff6b6b' }}>Med Tent</div>
+                    <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                      Feeling unwell? Find help instantly.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (medTentMapExpiry && medTentMapExpiry > Date.now()) {
+                          setMedTentMapExpiry(null);
+                        } else {
+                          setMedTentMapExpiry(Date.now() + 90000);
+                          setWaterMapExpiry(null);
+                          setActiveTab('map');
+                        }
+                      }}
+                      className="btn btn-primary w-full"
+                      style={{
+                        marginTop: 'auto',
+                        minHeight: '40px',
+                        padding: '8px 10px',
+                        fontSize: '0.78rem',
+                        background: (medTentMapExpiry && medTentMapExpiry > Date.now())
+                          ? '#444'
+                          : 'linear-gradient(45deg, #ff416c 0%, #ff4b2b 100%)',
+                        color: '#fff',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {(medTentMapExpiry && medTentMapExpiry > Date.now()) ? 'Hide Med Tent' : 'View on Map'}
+                    </button>
+                  </div>
                 </div>
               </div>
-              <hr style={{ borderColor: '#33333310', margin: '1rem 0', width: '100%' }} />
-
-              {/* Not Feeling Right Section */}
-              <div style={{ width: '100%', marginBottom: '20px', boxSizing: 'border-box' }}>
-                <h3 style={{ fontSize: '1.1rem', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FaFirstAid color="#ff4b4b" /> Not feeling right?
-                </h3>
-                <div className="card" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '16px' }}>
-                  <img
-                    src="/med-tent-icon.png"
-                    alt="Medical Tent"
-                    style={{
-                      width: '120px',
-                      height: 'auto',
-                      borderRadius: '12px',
-                      marginBottom: '12px',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      alignSelf: 'center'
-                    }}
-                  />
-                  <p style={{ margin: '0 0 12px 0', fontSize: '0.9rem', color: '#ccc', lineHeight: '1.4' }}>
-                    If you or a friend are feeling unwell, head straight to the Medical Tent. Press below to find it instantly.
-                  </p>
-                  <button
-                    onClick={() => {
-                      if (medTentMapExpiry && medTentMapExpiry > Date.now()) {
-                        setMedTentMapExpiry(null);
-                      } else {
-                        setMedTentMapExpiry(Date.now() + 90000); // 90 seconds
-                        setWaterMapExpiry(null); // Hide water taps
-                        setActiveTab('map');
-
-                        const lastShown = localStorage.getItem('lastMedicalAlert');
-                        const now = Date.now();
-                        const SIX_HOURS = 6 * 60 * 60 * 1000;
-
-                        if (!lastShown || (now - parseInt(lastShown)) > SIX_HOURS) {
-                          showAlert("Medical tents are now highlighted on the map for 90 seconds!");
-                          localStorage.setItem('lastMedicalAlert', now.toString());
-                        }
-                      }
-                    }}
-                    className="btn btn-primary w-full"
-                    style={{
-                      background: (medTentMapExpiry && medTentMapExpiry > Date.now())
-                        ? 'linear-gradient(45deg, #757f9a 0%, #d7dde8 100%)'
-                        : 'linear-gradient(45deg, #ff416c 0%, #ff4b2b 100%)',
-                      border: 'none',
-                      color: 'white',
-                      fontWeight: 'bold'
-                    }}
-                  >
-                    {(medTentMapExpiry && medTentMapExpiry > Date.now()) ? 'Hide Med Tent' : 'Click to view Med Tent on Map'}
-                  </button>
-                </div>
-              </div>
-              <hr style={{ borderColor: '#33333310', margin: '1rem 0', width: '100%' }} />
+              <hr style={{ borderColor: '#33333310', margin: '0.75rem 0', width: '100%' }} />
 
 
 
@@ -7408,14 +7439,17 @@ export default function App() {
   };
 
   const processAndShowStats = (label: string, data: any, dailyData: any[] = []) => {
+    const IGNORED_AREAS = new Set(['', 'the wilds', 'out of bounds', 'outside festival grounds', 'unknown', 'outside']);
+    const IGNORED_FRIENDS = new Set(['', 'alone', 'solo', 'none', 'unknown', (userData?.uid || '').toLowerCase()]);
+
     const areasList = Object.entries(data.areasVisited || {})
       .map(([name, time]) => ({ name: name.replace(/_/g, '.'), timeMs: time as number }))
-      .filter(a => a.timeMs > 0)
+      .filter(a => a.timeMs > 0 && !IGNORED_AREAS.has(a.name.trim().toLowerCase()))
       .sort((a, b) => b.timeMs - a.timeMs);
 
     const friendsList = Object.entries(data.friendsProximity || {})
       .map(([uid, time]) => ({ uid, timeMs: time as number }))
-      .filter(f => f.timeMs > 0)
+      .filter(f => f.timeMs > 0 && !IGNORED_FRIENDS.has(f.uid.trim().toLowerCase()))
       .sort((a, b) => b.timeMs - a.timeMs);
 
     setSelectedWrappedStats({
@@ -8016,359 +8050,162 @@ export default function App() {
         </div>
       )}
 
-      {activeModal === 'settings' && (
-        <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-          <div className="modal-content" onClick={e => e.stopPropagation()}>
-            <h3 className="modal-header">Settings</h3>
-
-            {userData?.isDev && (
-              <div style={{ marginBottom: '2rem' }}>
-                <h4 style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginBottom: '1rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Developer</h4>
-
-                {/* Sandbox Mode */}
-                <div className="card" onClick={() => setUseSandboxStripe(!useSandboxStripe)} style={{ cursor: 'pointer', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <span>Use Sandbox Stripe Mode</span>
-                  <div style={{
-                    width: '40px', height: '20px', background: useSandboxStripe ? 'var(--primary)' : '#555',
-                    borderRadius: '10px', position: 'relative', transition: 'background 0.3s'
-                  }}>
-                    <div style={{
-                      width: '16px', height: '16px', background: 'white', borderRadius: '50%',
-                      position: 'absolute', top: '2px', left: useSandboxStripe ? '22px' : '2px',
-                      transition: 'left 0.3s'
-                    }} />
-                  </div>
-                </div>
-
-                {/* Show Zones */}
-                <div className="card" onClick={() => setShowZones(!showZones)} style={{ cursor: 'pointer', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <span>Show Zones</span>
-                  <div style={{ width: '40px', height: '20px', background: showZones ? 'var(--primary)' : '#555', borderRadius: '10px', position: 'relative', transition: 'background 0.3s' }}>
-                    <div style={{ width: '16px', height: '16px', background: 'white', borderRadius: '50%', position: 'absolute', top: '2px', left: showZones ? '22px' : '2px', transition: 'left 0.3s' }} />
-                  </div>
-                </div>
-
-                {/* Upgrades Enabled Toggle */}
-                <div className="card" onClick={async () => {
-                  const newValue = !upgradesEnabled;
-                  setUpgradesEnabled(newValue); // Optimistic
-                  try {
-                    await setDoc(doc(db, 'config', 'payments'), { upgradesEnabled: newValue }, { merge: true });
-                  } catch (e) { console.error(e); }
-                }} style={{ cursor: 'pointer', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <span>Users can Upgrade</span>
-                  <div style={{ width: '40px', height: '20px', background: upgradesEnabled ? 'var(--primary)' : '#555', borderRadius: '10px', position: 'relative', transition: 'background 0.3s' }}>
-                    <div style={{ width: '16px', height: '16px', background: 'white', borderRadius: '50%', position: 'absolute', top: '2px', left: upgradesEnabled ? '22px' : '2px', transition: 'left 0.3s' }} />
-                  </div>
-                </div>
-
-                {/* Chat Enabled Toggle */}
-                <div className="card" onClick={async () => {
-                  const newValue = !chatEnabled;
-                  setChatEnabled(newValue); // Optimistic
-                  try {
-                    await setDoc(doc(db, 'config', 'features'), { chatEnabled: newValue }, { merge: true });
-                  } catch (e: any) {
-                    console.error(e);
-                    showAlert("Failed to save Chat setting: " + e.message);
-                  }
-                }} style={{ cursor: 'pointer', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <span>Enable Chat Feature</span>
-                  <div style={{ width: '40px', height: '20px', background: chatEnabled ? 'var(--primary)' : '#555', borderRadius: '10px', position: 'relative', transition: 'background 0.3s' }}>
-                    <div style={{ width: '16px', height: '16px', background: 'white', borderRadius: '50%', position: 'absolute', top: '2px', left: chatEnabled ? '22px' : '2px', transition: 'left 0.3s' }} />
-                  </div>
-                </div>
-
-                {chatEnabled && (
-                  <div className="card" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem', padding: '12px' }}>
-                    <span>Limit to X chats per hour</span>
-                    <select
-                      value={chatHourlyLimit}
-                      onChange={async (e) => {
-                        const val = e.target.value;
-                        setChatHourlyLimit(val);
-                        try {
-                          await setDoc(doc(db, 'config', 'features'), { chatHourlyLimit: val }, { merge: true });
-                        } catch (err: any) {
-                          console.error(err);
-                          showAlert("Failed to save Chat limit: " + err.message);
-                        }
-                      }}
-                      style={{
-                        background: 'rgba(255, 255, 255, 0.1)',
-                        border: '1px solid rgba(255, 255, 255, 0.2)',
-                        borderRadius: '4px',
-                        color: '#fff',
-                        padding: '4px 8px',
-                        cursor: 'pointer',
-                        outline: 'none'
-                      }}
-                    >
-                      <option value="3" style={{ background: '#1e1e1e' }}>3</option>
-                      <option value="5" style={{ background: '#1e1e1e' }}>5</option>
-                      <option value="10" style={{ background: '#1e1e1e' }}>10</option>
-                      <option value="15" style={{ background: '#1e1e1e' }}>15</option>
-                      <option value="20" style={{ background: '#1e1e1e' }}>20</option>
-                      <option value="Unlimited" style={{ background: '#1e1e1e' }}>Unlimited</option>
-                    </select>
-                  </div>
-                )}
-
-                {/* What's On Enabled Toggle */}
-                <div className="card" onClick={async () => {
-                  const newValue = !whatsOnEnabled;
-                  setWhatsOnEnabled(newValue); // Optimistic
-                  try {
-                    await setDoc(doc(db, 'config', 'features'), { whatsOnEnabled: newValue }, { merge: true });
-                  } catch (e: any) {
-                    console.error(e);
-                    showAlert("Failed to save What's On setting: " + e.message);
-                  }
-                }} style={{ cursor: 'pointer', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <span>Enable What's On Feature</span>
-                  <div style={{ width: '40px', height: '20px', background: whatsOnEnabled ? 'var(--primary)' : '#555', borderRadius: '10px', position: 'relative', transition: 'background 0.3s' }}>
-                    <div style={{ width: '16px', height: '16px', background: 'white', borderRadius: '50%', position: 'absolute', top: '2px', left: whatsOnEnabled ? '22px' : '2px', transition: 'left 0.3s' }} />
-                  </div>
-                </div>
-
-                {/* Force No Icons Toggle */}
-                <div className="card" onClick={async () => {
-                  const newValue = !forceNoIcons;
-                  setForceNoIcons(newValue); // Optimistic
-                  try {
-                    await setDoc(doc(db, 'config', 'features'), { forceNoIcons: newValue }, { merge: true });
-                  } catch (e: any) {
-                    console.error(e);
-                    showAlert("Failed to save Force No Icons setting: " + e.message);
-                  }
-                }} style={{ cursor: 'pointer', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <span>Force Map 'No Icons' for all</span>
-                  <div style={{ width: '40px', height: '20px', background: forceNoIcons ? 'var(--primary)' : '#555', borderRadius: '10px', position: 'relative', transition: 'background 0.3s' }}>
-                    <div style={{ width: '16px', height: '16px', background: 'white', borderRadius: '50%', position: 'absolute', top: '2px', left: forceNoIcons ? '22px' : '2px', transition: 'left 0.3s' }} />
-                  </div>
-                </div>
-
-                {/* Configure Overlay Icons button (Only when forceNoIcons is enabled) */}
-                {forceNoIcons && (
-                  <div style={{ marginBottom: '0.5rem' }}>
-                    <button
-                      onClick={() => setShowOverlayConfig(!showOverlayConfig)}
-                      className="btn"
-                      style={{
-                        background: 'rgba(255,255,255,0.05)',
-                        border: '1px solid rgba(255,255,255,0.1)',
-                        color: 'white',
-                        fontSize: '0.8rem',
-                        padding: '10px 16px',
-                        borderRadius: '8px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '8px',
-                        width: '100%',
-                        cursor: 'pointer',
-                        fontWeight: 'bold'
-                      }}
-                    >
-                      <span>{showOverlayConfig ? 'Hide Overlay Config' : 'Configure Overlay Icons'}</span>
-                      <FaChevronDown style={{ transform: showOverlayConfig ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.3s', fontSize: '0.7rem' }} />
-                    </button>
-
-                    {showOverlayConfig && (
-                      <div style={{
-                        marginTop: '0.5rem',
-                        padding: '12px',
-                        background: 'rgba(0,0,0,0.3)',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(255,255,255,0.05)',
-                        maxHeight: '200px',
-                        overflowY: 'auto',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '6px'
-                      }}>
-                        {OVERLAY_ICONS.map((overlay) => {
-                          const isEnabled = !!activeOverlays[overlay.file];
-                          return (
-                            <div
-                              key={overlay.file}
-                              onClick={async () => {
-                                const newOverlays = { ...activeOverlays, [overlay.file]: !isEnabled };
-                                setActiveOverlays(newOverlays);
-                                try {
-                                  await setDoc(doc(db, 'config', 'features'), { activeOverlays: newOverlays }, { merge: true });
-                                } catch (e: any) {
-                                  console.error(e);
-                                  showAlert("Failed to save Overlay setting: " + e.message);
-                                }
-                              }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                padding: '8px 10px',
-                                background: 'rgba(255,255,255,0.02)',
-                                borderRadius: '6px',
-                                cursor: 'pointer',
-                                fontSize: '0.75rem',
-                                userSelect: 'none'
-                              }}
-                            >
-                              <span style={{ color: '#ddd' }}>{overlay.name}</span>
-                              <div style={{
-                                width: '30px', height: '16px', background: isEnabled ? 'var(--primary)' : '#555',
-                                borderRadius: '8px', position: 'relative', transition: 'background 0.3s'
-                              }}>
-                                <div style={{
-                                  width: '12px', height: '12px', background: 'white', borderRadius: '50%',
-                                  position: 'absolute', top: '2px', left: isEnabled ? '16px' : '2px',
-                                  transition: 'left 0.3s'
-                                }} />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* GPS Refresh Interval */}
-                <div className="card" style={{ flexDirection: 'column', alignItems: 'flex-start', marginBottom: '0.5rem', padding: '1rem' }}>
-                  <label style={{ fontSize: '0.9rem', marginBottom: '0.5rem', display: 'block' }}>
-                    GPS Refresh Interval (seconds)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="60"
-                    value={gpsRefreshInterval}
-                    onChange={async (e) => {
-                      const val = parseInt(e.target.value);
-                      if (val >= 1 && val <= 60) {
-                        setGpsRefreshInterval(val);
-                        try {
-                          await setDoc(doc(db, 'config', 'gps'), { refreshInterval: val });
-                          console.log(`GPS refresh interval updated to ${val} seconds`);
-                        } catch (err) {
-                          console.error("Failed to save GPS interval:", err);
-                        }
-                      }
-                    }}
-                    className="input-field"
-                    style={{ width: '100%' }}
-                  />
-                  <small style={{ color: 'var(--text-muted)', marginTop: '0.5rem', fontSize: '0.75rem' }}>
-                    How often to update GPS location (1-60 seconds). Lower = more frequent updates.
-                  </small>
-                </div>
-
-                <button onClick={() => setActiveModal('locations')} className="btn btn-secondary w-full" style={{ marginBottom: '1rem' }}>
-                  Manage Locations
-                </button>
-                <button onClick={() => {
-                  setTempCalibration(mapCalibration || { north: 0, south: 0, east: 0, west: 0 });
-                  setActiveModal('calibrateGps');
-                }} className="btn btn-secondary w-full" style={{ marginBottom: '1rem' }}>
-                  Calibrate Map GPS
-                </button>
-
-                {userData?.isDev && (
-                  <button onClick={() => { setActiveModal(null); navigate('/feedback'); }} className="btn btn-secondary w-full" style={{ marginBottom: '1rem', background: '#333', border: '1px solid #555' }}>
-                    View Feedback Logs
-                  </button>
-                )}
-                <button onClick={() => { setActiveModal(null); setShowDevStats(true); }} className="btn btn-secondary w-full" style={{ marginBottom: '1rem', background: '#333', border: '1px solid #555' }}>
-                  View Dev Stats 📊
-                </button>
-
-                <div style={{ marginBottom: '1rem' }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--primary)' }}>Override Tier</label>
-                  <select
-                    className="input-field"
-                    value={userData?.tier || 'free'}
-                    onChange={async (e) => {
-                      const newTier = e.target.value as Tier;
-                      if (!currentUser) return;
-                      try {
-                        await updateDoc(getUserDocRef(currentUser.uid), {
-                          tier: newTier,
-                          subscriptionExpiry: newTier === 'free' ? null : Date.now() + 30 * 24 * 60 * 60 * 1000,
-                          isPaymentPending: false,
-                          lastOverrideTime: Date.now()
-                        });
-                        showAlert(`Tier overridden to ${newTier.toUpperCase()}`);
-                      } catch (err) {
-                        console.error("Override failed:", err);
-                        showAlert("Failed to override tier.");
-                      }
-                    }}
-                  >
-                    <option value="free">Free</option>
-                    {PLANS.map(p => (
-                      <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div style={{ marginBottom: '1.5rem' }}>
-                  <button
-                    onClick={async () => {
-                      if (!currentUser) return;
-                      if (!window.confirm("Wipe all purchase records and reset your subscription to Free?")) return;
-                      try {
-                        const { writeBatch, getDocs, query, collection, where, deleteField } = await import('firebase/firestore');
-                        const q = query(collection(db, "purchases"), where("userId", "==", currentUser.uid));
-                        const snap = await getDocs(q);
-                        
-                        const batch = writeBatch(db);
-                        snap.docs.forEach(docSnap => {
-                          batch.delete(docSnap.ref);
-                        });
-                        
-                        batch.update(getUserDocRef(currentUser.uid), {
-                          tier: 'free',
-                          subscriptionExpiry: deleteField(),
-                          subscriptionEndDate: deleteField(),
-                          tier_level: 'free',
-                          tier_expires_at: deleteField(),
-                          isPaymentPending: false,
-                          unlockedPersonalisePackage: deleteField()
-                        });
-                        
-                        await batch.commit();
-                        showAlert("Subscription history wiped & profile reset!");
-                      } catch (err) {
-                        console.error("Failed to wipe history:", err);
-                        showAlert("Wipe failed. See console.");
-                      }
-                    }}
-                    className="btn"
-                    style={{
-                      background: 'rgba(207, 102, 121, 0.1)',
-                      border: '1px solid rgba(207, 102, 121, 0.3)',
-                      color: '#cf6679',
-                      width: '100%',
-                      padding: '10px 16px',
-                      borderRadius: '8px',
-                      fontSize: '0.8rem',
-                      fontWeight: 'bold',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Wipe Subscription History & Reset
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="modal-actions">
-              <button onClick={() => setActiveModal(null)} className="btn btn-primary">Done</button>
-            </div>
-          </div>
-        </div>
-      )
-      }
+      {activeModal === 'settings' && isZakDev && currentUser && (
+        <DevSuiteModal
+          currentUserEmail={currentUser.email}
+          currentUserEmailVerified={currentUser.emailVerified}
+          currentUid={currentUser.uid}
+          userData={userData}
+          areasCount={areas.length}
+          friendsCount={friendsData.length}
+          mapCalibration={mapCalibration}
+          overlayIcons={OVERLAY_ICONS}
+          activeOverlays={activeOverlays}
+          useSandboxStripe={useSandboxStripe}
+          showZones={showZones}
+          upgradesEnabled={upgradesEnabled}
+          chatEnabled={chatEnabled}
+          chatHourlyLimit={chatHourlyLimit}
+          whatsOnEnabled={whatsOnEnabled}
+          forceNoIcons={forceNoIcons}
+          gpsRefreshInterval={gpsRefreshInterval}
+          isDevMode={isDevMode}
+          onClose={() => setActiveModal(null)}
+          onToggleDevMode={() => setIsDevMode((prev) => !prev)}
+          onToggleSandboxStripe={(val) => setUseSandboxStripe(val)}
+          onToggleShowZones={(val) => setShowZones(val)}
+          onToggleUpgradesEnabled={async (val) => {
+            setUpgradesEnabled(val);
+            try {
+              await setDoc(doc(db, 'config', 'payments'), { upgradesEnabled: val }, { merge: true });
+            } catch (e) { console.error(e); }
+          }}
+          onToggleChatEnabled={async (val) => {
+            setChatEnabled(val);
+            try {
+              await setDoc(doc(db, 'config', 'features'), { chatEnabled: val }, { merge: true });
+            } catch (e) {
+              console.error(e);
+              showAlert('Failed to save Chat setting.');
+            }
+          }}
+          onChangeChatHourlyLimit={async (val) => {
+            setChatHourlyLimit(val);
+            try {
+              await setDoc(doc(db, 'config', 'features'), { chatHourlyLimit: val }, { merge: true });
+            } catch (e) {
+              console.error(e);
+              showAlert('Failed to save Chat limit.');
+            }
+          }}
+          onToggleWhatsOnEnabled={async (val) => {
+            setWhatsOnEnabled(val);
+            try {
+              await setDoc(doc(db, 'config', 'features'), { whatsOnEnabled: val }, { merge: true });
+            } catch (e) {
+              console.error(e);
+              showAlert("Failed to save What's On setting.");
+            }
+          }}
+          onToggleForceNoIcons={async (val) => {
+            setForceNoIcons(val);
+            try {
+              await setDoc(doc(db, 'config', 'features'), { forceNoIcons: val }, { merge: true });
+            } catch (e) {
+              console.error(e);
+              showAlert('Failed to save Force No Icons setting.');
+            }
+          }}
+          onToggleOverlayIcon={async (file, nextVal) => {
+            const newOverlays = { ...activeOverlays, [file]: nextVal };
+            setActiveOverlays(newOverlays);
+            try {
+              await setDoc(doc(db, 'config', 'features'), { activeOverlays: newOverlays }, { merge: true });
+            } catch (e) {
+              console.error(e);
+              showAlert('Failed to save Overlay setting.');
+            }
+          }}
+          onChangeGpsInterval={async (seconds) => {
+            setGpsRefreshInterval(seconds);
+            try {
+              await setDoc(doc(db, 'config', 'gps'), { refreshInterval: seconds });
+            } catch (e) { console.error(e); }
+          }}
+          onOpenLocations={() => setActiveModal('locations')}
+          onOpenCalibrateGps={() => {
+            setTempCalibration(mapCalibration || { north: 0, south: 0, east: 0, west: 0 });
+            setActiveModal('calibrateGps');
+          }}
+          onOpenDevStats={() => { setActiveModal(null); setShowDevStats(true); }}
+          onOpenBilling={() => { setActiveModal(null); setShowAdminBilling(true); }}
+          onOpenAllUsers={() => { setActiveModal(null); navigate('/all-users'); }}
+          onOpenAdminSupport={() => { setActiveModal(null); navigate('/admin/support'); }}
+          onOpenFeedbackLogs={() => { setActiveModal(null); navigate('/feedback'); }}
+          onOverrideTier={async (newTier) => {
+            try {
+              await updateDoc(getUserDocRef(currentUser.uid), {
+                tier: newTier,
+                subscriptionExpiry: newTier === 'free' ? null : Date.now() + 30 * 24 * 60 * 60 * 1000,
+                isPaymentPending: false,
+                lastOverrideTime: Date.now(),
+              });
+              showAlert(`Tier overridden to ${newTier.toUpperCase()}`);
+            } catch (err) {
+              console.error('Override failed:', err);
+              showAlert('Failed to override tier.');
+            }
+          }}
+          onWipePurchaseHistory={async () => {
+            if (!window.confirm('Wipe all purchase records and reset your subscription to Free?')) return;
+            try {
+              const { writeBatch, deleteField } = await import('firebase/firestore');
+              const q = query(collection(db, 'purchases'), where('userId', '==', currentUser.uid));
+              const snap = await getDocs(q);
+              const batch = writeBatch(db);
+              snap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+              batch.update(getUserDocRef(currentUser.uid), {
+                tier: 'free',
+                subscriptionExpiry: deleteField(),
+                subscriptionEndDate: deleteField(),
+                tier_level: 'free',
+                tier_expires_at: deleteField(),
+                isPaymentPending: false,
+                unlockedPersonalisePackage: deleteField(),
+              });
+              await batch.commit();
+              showAlert('Subscription history wiped & profile reset!');
+            } catch (err) {
+              console.error('Failed to wipe history:', err);
+              showAlert('Wipe failed. See console.');
+            }
+          }}
+          onPreviewDailyWrapped={() => {
+            setActiveModal(null);
+            setIsFestivalWrapped(false);
+            const demoFriendUid = friendsData[0]?.uid || 'demo_friend';
+            processAndShowStats(new Date().toISOString().split('T')[0], {
+              totalTimeActiveMs: 5 * 3600000 + 25 * 60000,
+              areasVisited: { 'Main Stage': 7800000, 'Toil Trees': 5400000, 'The Ring': 3600000, 'Out of bounds': 28800000 },
+              friendsProximity: { [demoFriendUid]: 6600000, alone: 25000000 },
+            }, []);
+          }}
+          onPreviewFestivalWrapped={() => {
+            setActiveModal(null);
+            setIsFestivalWrapped(true);
+            const demoFriendUid = friendsData[0]?.uid || 'demo_friend';
+            processAndShowStats('Festival Wrapped', {
+              totalTimeActiveMs: 26 * 3600000,
+              areasVisited: { 'Main Stage': 28800000, 'Toil Trees': 21600000, 'The Ring': 14400000, 'Fortress': 9000000, 'Glamping': 7200000, 'Out of bounds': 99000000 },
+              friendsProximity: { [demoFriendUid]: 19800000, alone: 60000000 },
+            }, [
+              { dayName: 'Thursday', date: '2026-07-16', areasVisited: { 'Toil Trees': 7200000, 'Out of bounds': 28800000 }, friendsProximity: { [demoFriendUid]: 5400000 }, totalTimeActiveMs: 14400000 },
+              { dayName: 'Friday', date: '2026-07-17', areasVisited: { 'Main Stage': 10800000, 'The Ring': 5400000 }, friendsProximity: { [demoFriendUid]: 7200000 }, totalTimeActiveMs: 21600000 },
+              { dayName: 'Saturday', date: '2026-07-18', areasVisited: { 'Main Stage': 14400000, 'Fortress': 7200000 }, friendsProximity: { [demoFriendUid]: 7200000 }, totalTimeActiveMs: 25200000 },
+            ]);
+          }}
+        />
+      )}
 
       {activeModal === 'calibrateGps' && (
         <div className="modal-overlay" onClick={() => setActiveModal(null)}>
