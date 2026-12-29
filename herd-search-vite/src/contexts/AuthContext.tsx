@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { type User, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, onSnapshot, getDoc, setDoc, updateDoc, collection, addDoc, deleteField, type DocumentData } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import type { StoredTentPin } from '../festivals/festivals';
 import {
     DEFAULT_NOTIFICATION_PREFS,
     unregisterDevicePushToken,
@@ -10,11 +11,13 @@ import {
 
 // --- Types ---
 export type Point = { x: number; y: number };
+/** A saved position also names the festival whose map it is on. Older ones do not, and are Beat-Herder's. */
+export type UserLocation = Point & { festivalId?: string };
 export type Tier = 'free' | 'basic' | 'standard' | 'premium' | 'festival' | 'dev_tier_test';
 
 export type UserData = DocumentData & {
     uid: string;
-    location?: Point;
+    location?: UserLocation;
     photoURL?: string;
     displayName?: string;
     currentArea?: string;
@@ -49,7 +52,8 @@ export type UserData = DocumentData & {
     avatarTrafficconeSkin?: string;
     useHighQualityImages?: boolean;
     markerFadeHours?: number;
-    tentPin?: { x: number; y: number; updatedAt: number } | null;
+    festivalPreference?: string;
+    tentPin?: StoredTentPin | null;
 };
 
 interface AuthContextType {

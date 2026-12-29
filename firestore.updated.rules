@@ -78,7 +78,7 @@ service cloud.firestore {
             'ghostMode', 'ghostModeExpiry',
             'fcmToken', 'fcmTokens', 'notificationPrefs',
             'hasSeenWelcome', 'schedule', 'lastSeenWrapped', 'searchingFor', 'lastRatedWeek',
-            'mapPreference', 'hasRated', 'avatarColor', 'avatarEffects',
+            'mapPreference', 'festivalPreference', 'hasRated', 'avatarColor', 'avatarEffects',
             'useHighQualityImages', 'avatarHaloSkin', 'avatarPartyhatSkin', 'avatarTrafficconeSkin',
             'mapNoIcons', 'markerSize', 'markerFadeHours', 'staleNotificationSent',
             'tentPin', 'displayName', 'photoURL'

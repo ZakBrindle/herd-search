@@ -3,8 +3,10 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { FaArrowLeft, FaCopy, FaTrash } from 'react-icons/fa';
 import type { Stage } from './StageList';
+import { scheduleKey, type FestivalId } from '../../festivals/calendar';
 
 interface StageScheduleProps {
+    festivalId: FestivalId;
     stage: Stage;
     userData: any;
     showAlert: (msg: string) => void;
@@ -23,7 +25,7 @@ export interface Act {
 const DAYS = ['Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 type Day = typeof DAYS[number];
 
-export default function StageSchedule({ stage, userData, showAlert, showConfirm, onBack }: StageScheduleProps) {
+export default function StageSchedule({ festivalId, stage, userData, showAlert, showConfirm, onBack }: StageScheduleProps) {
     const [selectedDay, setSelectedDay] = useState<Day>('Thursday');
     const [acts, setActs] = useState<Act[]>([]);
     const [loading, setLoading] = useState(true);
@@ -135,7 +137,7 @@ export default function StageSchedule({ stage, userData, showAlert, showConfirm,
     };
 
     const copyToMySchedule = async (act: Act) => {
-        const key = `${act.day}-${act.startTime}`;
+        const key = scheduleKey(festivalId, act.day, act.startTime);
         try {
             const userDoc = await getDoc(doc(db, 'users', userData.uid));
             const mySchedule = userDoc.exists() ? (userDoc.data().schedule || {}) : {};

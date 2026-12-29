@@ -3,6 +3,8 @@ import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { FaTimes, FaClock, FaMusic, FaCopy, FaPencilAlt, FaTrash } from 'react-icons/fa';
 import type { UserData } from '../../contexts/AuthContext';
+import { scheduleKey, type FestivalId } from '../../festivals/calendar';
+import { FESTIVALS } from '../../festivals/festivals';
 
 // Schedule item structure
 export interface ScheduleItem {
@@ -13,10 +15,11 @@ export interface ScheduleItem {
 }
 
 export interface UserSchedule {
-    [key: string]: ScheduleItem; // key format: "Thursday-10:00"
+    [key: string]: ScheduleItem; // key format: see scheduleKey()
 }
 
 interface ScheduleModalProps {
+    festivalId: FestivalId;
     userData: UserData;
     viewingUser?: UserData | null; // If viewing someone else's schedule
     onClose?: () => void;
@@ -24,26 +27,6 @@ interface ScheduleModalProps {
     showConfirm: (message: string, onConfirm: () => void, confirmText?: string, cancelText?: string) => void;
     inline?: boolean;
 }
-
-// List of stages (can be customized)
-const STAGES = [
-    'Main Stage',
-    'The Ring',
-    'Fortress',
-    'Toil Trees',
-    'Garage',
-    'The Snug',
-    'Working Mens Club',
-    'Bushrocker Hi-Fi',
-    'Sunrise',
-    'Factory',
-    'Bubba Gumma',
-    'Launderette',
-    'Smoking Tentacles',
-    'Waterfall',
-    'Campfire',
-    'Other'
-];
 
 // Generate time slots from 09:00 AM to 4:00 AM (next day) matching StageSchedule
 const generateTimeSlots = () => {
@@ -69,9 +52,10 @@ const generateTimeSlots = () => {
 const TIME_SLOTS = generateTimeSlots();
 const DAYS: Array<'Thursday' | 'Friday' | 'Saturday' | 'Sunday'> = ['Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-export default function ScheduleModal({ userData, viewingUser, onClose, showAlert, showConfirm, inline }: ScheduleModalProps) {
+export default function ScheduleModal({ festivalId, userData, viewingUser, onClose, showAlert, showConfirm, inline }: ScheduleModalProps) {
     const isViewingOwnSchedule = !viewingUser || viewingUser.uid === userData.uid;
     const targetUser = viewingUser || userData;
+    const stages = FESTIVALS[festivalId].scheduleStages;
 
     const [schedule, setSchedule] = useState<UserSchedule>({});
     const [selectedDay, setSelectedDay] = useState<'Thursday' | 'Friday' | 'Saturday' | 'Sunday'>('Thursday');
@@ -82,7 +66,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
 
     useEffect(() => {
         loadSchedule();
-    }, [targetUser.uid]);
+    }, [targetUser.uid, festivalId]);
 
     const loadSchedule = async () => {
         try {
@@ -105,7 +89,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
             return;
         }
 
-        const key = `${day}-${time}`;
+        const key = scheduleKey(festivalId, day, time);
         const newSchedule = { ...schedule };
         newSchedule[key] = { day: day as ScheduleItem['day'], time, stage: stage.trim(), performer: performer.trim() };
 
@@ -124,7 +108,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
     };
 
     const copyToMySchedule = async (item: ScheduleItem) => {
-        const key = `${item.day}-${item.time}`;
+        const key = scheduleKey(festivalId, item.day, item.time);
 
         try {
             const myScheduleDoc = await getDoc(doc(db, 'users', userData.uid));
@@ -209,7 +193,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
                     <div>
                         <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <FaClock color="var(--primary)" />
-                            {isViewingOwnSchedule ? 'My Festival Schedule' : `${targetUser.displayName}'s Schedule`}
+                            {isViewingOwnSchedule ? `My ${FESTIVALS[festivalId].name} Schedule` : `${targetUser.displayName}'s Schedule`}
                         </h3>
                         <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#aaa' }}>
                             {isViewingOwnSchedule ? 'Plan your festival weekend' : 'View and copy to your schedule'}
@@ -247,7 +231,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
                 {/* Schedule Grid */}
                 <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #333', borderRadius: '12px', background: '#1a1a1a' }}>
                     {TIME_SLOTS.map((time, index) => {
-                        const key = `${selectedDay}-${time}`;
+                        const key = scheduleKey(festivalId, selectedDay, time);
                         const item = schedule[key];
                         const isEven = index % 2 === 0;
 
@@ -286,7 +270,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
                                                 style={{ flex: '1 1 180px', marginBottom: 0, background: '#333', color: 'white', padding: '10px', border: '1px solid #444' }}
                                             >
                                                 <option value="">Select Stage</option>
-                                                {STAGES.map(stage => (
+                                                {stages.map(stage => (
                                                     <option key={stage} value={stage}>{stage}</option>
                                                 ))}
                                             </select>
@@ -341,7 +325,7 @@ export default function ScheduleModal({ userData, viewingUser, onClose, showAler
                                             </div>
                                             <div style={{ display: 'flex', gap: '8px' }}>
                                                 {!isViewingOwnSchedule && (() => {
-                                                    const myScheduleKey = `${item.day}-${item.time}`;
+                                                    const myScheduleKey = scheduleKey(festivalId, item.day, item.time);
                                                     const myItem = userData.schedule?.[myScheduleKey];
                                                     const hasOverlap = !!myItem;
 
