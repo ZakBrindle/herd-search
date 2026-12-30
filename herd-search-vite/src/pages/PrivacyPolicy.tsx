@@ -58,6 +58,7 @@ export default function PrivacyPolicy() {
           <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-main)' }}>
             <li><strong>Account Information:</strong> Your display name, email address, and profile photo provided when you sign in with Google or create an account with email (Firebase Authentication).</li>
             <li><strong>Location Data:</strong> GPS coordinates or manually selected festival zones, shared only with your approved friends and active squad members. You can pause live tracking or enable Ghost Mode at any time.</li>
+            <li><strong>Tent Pin:</strong> Where you put your tent on the map. Only you can see it, unless you turn on Share Tent Location with Friends. Then your friends and squad can see it too, until you turn it off.</li>
             <li><strong>Squad &amp; Social Activity:</strong> Friend connections, squad memberships, squad chat messages, votes, personal festival schedules, and daily festival recap stats.</li>
             <li><strong>Reports &amp; Blocks:</strong> The people you block, and any reports you send. A report includes your name, the reason and, if you report a message, a copy of that message. Only the Herd Search team can read reports, and we use them to keep people safe.</li>
             <li><strong>Notification Tokens:</strong> Push notification device tokens (Firebase Cloud Messaging) only when you opt in to alerts.</li>
@@ -89,7 +90,24 @@ export default function PrivacyPolicy() {
         </section>
 
         <section style={{ marginBottom: '1.5rem' }}>
-          <h2 style={{ fontSize: '1.15rem', color: 'var(--primary)' }}>5. Your Rights &amp; Data Deletion</h2>
+          <h2 id="children" style={{ fontSize: '1.15rem', color: 'var(--primary)', scrollMarginTop: '1rem' }}>5. Children</h2>
+          <p style={{ color: 'var(--text-muted)' }}>
+            A parent or guardian who leads a squad can add their child, using a code. The child then uses a simpler version of Herd Search at herd-search.com/kids. It has no chat, friends list, adverts or purchases.
+          </p>
+          <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-main)' }}>
+            <li><strong>What we hold:</strong> the first name or nickname and flag colour the parent chooses, the child's latest location, their squad votes, their settings and, if alerts are on, a notification token. We do not ask for a surname, age, email address or photo. We keep only the latest location, not a history.</li>
+            <li><strong>Who sees it:</strong> everyone in the squad, and nobody else. The parent chooses who is in the squad.</li>
+            <li><strong>When location is shared:</strong> only while Herd Search is open on the child's screen and the parent has a plan. The child always sees a message saying whether they can be seen.</li>
+            <li><strong>Who controls it:</strong> the parent sets it up, agrees to it, and can remove the child at any time. That deletes the child's account and information straight away.</li>
+            <li><strong>How long we keep it:</strong> until the parent removes the child, leaves the squad or deletes their own account. If the parent's plan ends, we delete the child's account about 30 days later.</li>
+          </ul>
+          <p style={{ color: 'var(--text-muted)' }}>
+            <strong>If you are a child:</strong> your squad can see where you are on the map when Herd Search is open. If you do not want that, tell the grown-up who set it up. You, or a grown-up you trust, can also email us and we will help.
+          </p>
+        </section>
+
+        <section style={{ marginBottom: '1.5rem' }}>
+          <h2 style={{ fontSize: '1.15rem', color: 'var(--primary)' }}>6. Your Rights &amp; Data Deletion</h2>
           <p style={{ color: 'var(--text-muted)' }}>
             Under UK GDPR and applicable data protection laws, you have the right to access, correct, or permanently delete your data. You can delete your account instantly on our{' '}
             <Link to="/deleteaccount" style={{ color: 'var(--secondary)', textDecoration: 'underline' }}>

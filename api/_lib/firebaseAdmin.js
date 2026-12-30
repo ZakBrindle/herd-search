@@ -23,6 +23,14 @@ export const TIER_LIMITS = {
     dev_tier_test: 1,
 };
 
+export function isActiveSub(userData) {
+    if (!userData) return false;
+    if (userData.isDev) return true;
+    const tier = userData.tier || 'free';
+    if (tier === 'free' || tier === 'personalise_package') return false;
+    return typeof userData.subscriptionExpiry === 'number' && userData.subscriptionExpiry > Date.now();
+}
+
 export const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function getFirebaseAdmin() {
@@ -52,8 +60,9 @@ export function isAdminDecodedToken(decoded) {
 
 /**
  * Verifies the Firebase ID token passed in Authorization: Bearer <token>.
+ * Child accounts are refused everywhere unless an endpoint says it is for them.
  */
-export async function verifyFirebaseAuth(req) {
+export async function verifyFirebaseAuth(req, { allowChild = false } = {}) {
     const authHeader = req.headers.authorization || req.headers.Authorization || '';
     if (!authHeader.startsWith('Bearer ')) {
         const err = new Error('Missing or invalid Authorization header');
@@ -67,21 +76,27 @@ export async function verifyFirebaseAuth(req) {
         throw err;
     }
     const firebaseAdmin = getFirebaseAdmin();
+    let decoded;
     try {
-        const decoded = await firebaseAdmin.auth().verifyIdToken(token);
-        return {
-            uid: decoded.uid,
-            email: decoded.email || '',
-            emailVerified: decoded.email_verified === true,
-            name: decoded.name || '',
-            isAdmin: isAdminDecodedToken(decoded),
-            decoded,
-        };
+        decoded = await firebaseAdmin.auth().verifyIdToken(token);
     } catch {
         const err = new Error('Invalid or expired authentication token');
         err.statusCode = 401;
         throw err;
     }
+    if (decoded.child === true && !allowChild) {
+        const err = new Error('A child account cannot do this. Ask your grown-up.');
+        err.statusCode = 403;
+        throw err;
+    }
+    return {
+        uid: decoded.uid,
+        email: decoded.email || '',
+        emailVerified: decoded.email_verified === true,
+        name: decoded.name || '',
+        isAdmin: isAdminDecodedToken(decoded),
+        decoded,
+    };
 }
 
 /**

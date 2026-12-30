@@ -1,4 +1,5 @@
 import { getDb, getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
+import { pruneChildAccounts } from '../_lib/children.js';
 import { dispatchPushToUsers } from '../send-notification.js';
 import { parseScheduleKey, resolveActiveFestivalDay } from '../_lib/festivals.js';
 
@@ -50,6 +51,9 @@ export default async (req, res) => {
     const messaging = getFirebaseAdmin().messaging();
 
     try {
+        // Runs all year round, so children's details are not kept once they are no longer needed
+        await pruneChildAccounts(getFirebaseAdmin(), db).catch((err) => console.error('Child clean-up failed:', err));
+
         const configSnap = await db.collection('config').doc('festival').get();
         const londonNow = getLondonNowParts(new Date());
         const active = resolveActiveFestivalDay(configSnap.exists ? configSnap.data() : null, londonNow);
@@ -69,13 +73,16 @@ export default async (req, res) => {
 
         const usersSnap = await db.collection('users').get();
         let totalSent = 0;
+        // A child follows their parent's schedule, so they get its reminders too. Each person's own settings still apply.
+        const childrenOf = Map.groupBy(usersSnap.docs.filter((d) => d.data().isChild), (d) => d.data().parentUid);
 
         for (const docSnap of usersSnap.docs) {
             const userData = docSnap.data();
             const schedule = userData?.schedule;
             if (!schedule || typeof schedule !== 'object') continue;
-            if (userData?.notificationPrefs?.enabled === false) continue;
-            if (userData?.notificationPrefs?.scheduleReminders === false) continue;
+            const children = (childrenOf.get(docSnap.id) || []).map((d) => d.id);
+            const prefs = userData.notificationPrefs;
+            if (children.length === 0 && (prefs?.enabled === false || prefs?.scheduleReminders === false)) continue;
 
             const alreadyReminded = new Set(Array.isArray(userData?.remindedScheduleKeys) ? userData.remindedScheduleKeys : []);
             const newlyReminded = [];
@@ -99,7 +106,7 @@ export default async (req, res) => {
                     const result = await dispatchPushToUsers({
                         db,
                         messaging,
-                        recipientUids: [docSnap.id],
+                        recipientUids: [docSnap.id, ...children],
                         type: 'schedule_reminder',
                         title: `Coming up in ${minutesUntil}m! 🎵`,
                         body: `${performer}${stage} starts at ${timePart}`,

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test:backend": "npx firebase-tools@14 emulators:exec --project demo-herd --only firestore \"node --test --test-force-exit tests/payments.test.mjs tests/rules.test.mjs tests/seed.test.mjs\"",
+    "test:backend": "npx firebase-tools@14 emulators:exec --project demo-herd --only firestore \"node --test --test-force-exit --test-concurrency=1 tests/payments.test.mjs tests/children.test.mjs tests/rules.test.mjs tests/seed.test.mjs\"",
     "test:festivals": "node --test tests/festivals.test.mjs"
   },
   "dependencies": {

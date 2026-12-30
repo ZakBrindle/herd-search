@@ -39,7 +39,7 @@ const FIELDS = [
     ['1400,118 1150,165 960,345 932,400 1035,508 1205,665 1400,470', '#5a7048', 0.2], ['0,612 345,402 400,520 400,695 625,965 495,1055 0,1055', '#4c6b47', 0.9],
     ['400,695 560,560 880,385 1035,508 860,750 695,985 625,965', '#5f7a4c', 0.5], ['1035,508 1205,665 1400,935 1400,1055 710,1055 695,985', '#4f6e48', 2.3], ['1205,665 1400,470 1400,935', '#5c6b47', 2.4],
 ].map(([p, ...rest]) => [parse(p), ...rest]);
-const CAMPS = [['20,640 330,455 385,530 385,690 560,905 480,1000 20,1000', ['#c8c4b4', '#7d8f9a', '#a86f56', '#6d8d86', '#b9a267', '#7f6f9a'], 17], ['1035,560 1180,680 1350,930 1350,1035 740,1035 730,985 880,765', ['#c8c4b4', '#7d8f9a', '#a86f56', '#6d8d86', '#b9a267', '#7f6f9a'], 17], ['20,190 300,60 520,130 500,235 330,365 180,440 20,400', ['#d8cfb4', '#cabf9f', '#e2dac2'], 40]];
+const CAMPS = [['20,640 330,455 385,530 385,690 560,905 480,1000 20,1000', ['#c8c4b4', '#7d8f9a', '#a86f56', '#6d8d86', '#b9a267', '#7f6f9a'], 17], ['1035,560 1180,680 1350,930 1350,1035 740,1035 730,985 880,765', ['#c8c4b4', '#7d8f9a', '#a86f56', '#6d8d86', '#b9a267', '#7f6f9a'], 17], ['0,15 14,15 326,404 200,470 100,528 0,585', ['#d8cfb4', '#cabf9f', '#e2dac2'], 40], ['50,16 596,16 690,108 560,192 445,274 346,385', ['#f1eee4', '#e4e0d2', '#d6dadb', '#ece4cf'], 29]];
 
 let body = `<rect width="${W}" height="${H}" fill="#55704a"/>`;
 FIELDS.forEach(([poly, color, angle], i) => {
@@ -54,7 +54,7 @@ CAMPS.forEach(([text, colors, gap]) => {
     const poly = parse(text), spots = [];
     for (let i = 0; i < 6000 && spots.length < 700; i++) { const p = [between(0, W), between(0, H)]; if (inside(p, poly) && ROADS.every((r) => distance(p, r) > 18) && spots.every((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > gap)) spots.push(p); }
     spots.forEach(([x, y]) => {
-        const size = gap > 30 ? 15 : between(6, 9), turn = n(between(0, 180)), color = pick(colors);
+        const size = gap > 30 ? 15 : gap > 20 ? between(10, 12) : between(6, 9), turn = n(between(0, 180)), color = pick(colors);
         body += gap > 30
             ? `<circle cx="${n(x + 3)}" cy="${n(y + 4)}" r="${size}" fill="#16210f" opacity=".45"/><circle cx="${n(x)}" cy="${n(y)}" r="${size}" fill="${color}"/><path d="M${n(x)} ${n(y - size)}V${n(y + size)}M${n(x - size)} ${n(y)}H${n(x + size)}" stroke="#9c9273" stroke-width="1"/><circle cx="${n(x)}" cy="${n(y)}" r="2" fill="#8a7f60"/>`
             : `<g transform="translate(${n(x)} ${n(y)}) rotate(${turn})"><rect x="${n(-size + 2)}" y="${n(-size / 1.5 + 3)}" width="${n(size * 2)}" height="${n(size * 1.35)}" rx="3" fill="#16210f" opacity=".45"/><rect x="${n(-size)}" y="${n(-size / 1.5)}" width="${n(size * 2)}" height="${n(size * 1.35)}" rx="3" fill="${color}"/><path d="M0 ${n(-size / 1.5)}V${n(size / 1.5)}" stroke="#10180f" opacity=".35" stroke-width="1.4"/></g>`;
@@ -82,8 +82,13 @@ const svg = (inner) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" view
 <filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".7" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 .08  0 0 0 0 .1  0 0 0 0 .06  0 1.1 0 0 -.42"/></filter></defs>${inner}</svg>`);
 const layers = `${app}public/map-compressed/overlay icons/`;
 const badges = await Promise.all(readdirSync(layers).map(async (f) => ({ input: await sharp(layers + f).resize(1709, 1288, { fit: 'fill' }).png().toBuffer() })));
-const master = await sharp(svg(`<g filter="url(#rough)">${body}</g><rect width="${W}" height="${H}" filter="url(#mottle)" opacity=".75"/><rect width="${W}" height="${H}" filter="url(#grain)"/>`))
-    .composite([...badges, { input: svg(wheel + fire) }]).png().toBuffer();
+// Caravans has its own badge, drawn by build-map.mjs, so run that first
+badges.push({ input: await sharp(`${app}public/area-logos/Caravans.png`).resize(168, 168).png().toBuffer(), left: 319, top: 110 });
+const ground = await sharp(svg(`<g filter="url(#rough)">${body}</g><rect width="${W}" height="${H}" filter="url(#mottle)" opacity=".75"/><rect width="${W}" height="${H}" filter="url(#grain)"/>`))
+    .composite([{ input: svg(wheel + fire) }]).png().toBuffer();
+const master = await sharp(ground).composite(badges).png().toBuffer();
 await sharp(master).webp({ quality: 85, effort: 5 }).toFile(`${app}public/Beatherder Aerial.webp`);
 await sharp(master).resize(W, H, { fit: 'fill' }).webp({ quality: 80, effort: 5 }).toFile(`${app}public/map-compressed/Beatherder Aerial.webp`);
+// Without the named badges, for people who hide the labels
+await sharp(ground).resize(W, H, { fit: 'fill' }).webp({ quality: 80, effort: 5 }).toFile(`${app}public/map-compressed/Beatherder Aerial No Labels.webp`);
 console.log('Beat-Herder aerial map written to herd-search-vite/public');

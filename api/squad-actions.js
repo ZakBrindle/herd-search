@@ -1,15 +1,8 @@
-import { TIER_LIMITS, getDb, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { TIER_LIMITS, getDb, isActiveSub, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { childrenOf, deleteChildLogins } from './_lib/children.js';
 import { handleCors } from './_lib/http.js';
 import { blockRef, blockUser, findBlocks, httpError, reportUser, resolveReport } from './_lib/safety.js';
 import { dispatchPushToUsers } from './send-notification.js';
-
-function isActiveSub(userData) {
-    if (!userData) return false;
-    if (userData.isDev) return true;
-    const tier = userData.tier || 'free';
-    if (tier === 'free' || tier === 'personalise_package') return false;
-    return typeof userData.subscriptionExpiry === 'number' && userData.subscriptionExpiry > Date.now();
-}
 
 function getEffectiveLimit(ownerData) {
     if (!isActiveSub(ownerData)) return 0;
@@ -17,16 +10,24 @@ function getEffectiveLimit(ownerData) {
     return TIER_LIMITS[tier] ?? 0;
 }
 
+/**
+ * Child accounts always belong to the leader of the squad they are in. When that person goes, their children's accounts
+ * go too, so a child is never left sharing their location with a squad their parent is not in.
+ * Returns the children removed, whose sign-ins the caller must end once the transaction has worked.
+ */
 async function detachFromPreviousSquadTx(tx, db, uid, userData, newSquadId) {
     const oldSquadId = userData?.squadId;
-    if (!oldSquadId || oldSquadId === newSquadId) return;
+    if (!oldSquadId || oldSquadId === newSquadId) return [];
 
     const oldSquadRef = db.collection('squads').doc(oldSquadId);
     const oldSquadSnap = await tx.get(oldSquadRef);
-    if (!oldSquadSnap.exists) return;
+    if (!oldSquadSnap.exists) return [];
 
     const oldSquad = oldSquadSnap.data();
-    const remainingMembers = (oldSquad.members || []).filter((m) => m !== uid);
+    const children = await childrenOf(tx, db, uid);
+    const childUids = children.map((c) => c.id);
+    const remainingMembers = (oldSquad.members || []).filter((m) => m !== uid && !childUids.includes(m));
+    children.forEach((c) => tx.delete(c.ref));
 
     if (oldSquad.ownerId === uid) {
         if (remainingMembers.length === 0) {
@@ -49,6 +50,7 @@ async function detachFromPreviousSquadTx(tx, db, uid, userData, newSquadId) {
             members: remainingMembers,
         });
     }
+    return childUids;
 }
 
 export default async (req, res) => {
@@ -70,6 +72,10 @@ export default async (req, res) => {
     const db = getDb();
     const admin = getFirebaseAdmin();
     const FieldValue = admin.firestore.FieldValue;
+
+    // Filled inside a transaction and acted on after it. A retried transaction sets it again.
+    let removedChildren = [];
+    const endChildSignIns = () => deleteChildLogins(admin, removedChildren);
 
     try {
         switch (action) {
@@ -197,7 +203,7 @@ export default async (req, res) => {
                     const frSnap = frRef ? await tx.get(frRef) : null;
 
                     // Cleanly leave previous squad so user is never in two squads or leaves a zombie squad
-                    await detachFromPreviousSquadTx(tx, db, authUser.uid, meData, invData.squadId);
+                    removedChildren = await detachFromPreviousSquadTx(tx, db, authUser.uid, meData, invData.squadId);
 
                     // If linked friend request was also supplied, accept friendship atomically
                     if (frSnap?.exists && frSnap.data().to === authUser.uid && frSnap.data().from === invData.from) {
@@ -226,6 +232,7 @@ export default async (req, res) => {
                         createdAt: Date.now(),
                     });
                 });
+                await endChildSignIns();
 
                 return res.status(200).json({ ok: true });
             }
@@ -293,7 +300,7 @@ export default async (req, res) => {
                     const requesterSnap = await tx.get(requesterRef);
                     const requesterData = requesterSnap.exists ? requesterSnap.data() : {};
 
-                    await detachFromPreviousSquadTx(tx, db, requesterUid, requesterData, squadId);
+                    removedChildren = await detachFromPreviousSquadTx(tx, db, requesterUid, requesterData, squadId);
 
                     // Make mutual friends + join squad atomically
                     tx.update(ownerRef, { friends: FieldValue.arrayUnion(requesterUid) });
@@ -317,6 +324,7 @@ export default async (req, res) => {
                         createdAt: Date.now(),
                     });
                 });
+                await endChildSignIns();
 
                 return res.status(200).json({ ok: true });
             }
@@ -351,6 +359,7 @@ export default async (req, res) => {
                         err.statusCode = 409;
                         throw err;
                     }
+                    if (targetSnap.data()?.isChild) throw httpError(409, 'Use Remove child account instead.');
                     const targetName = (targetSnap.data()?.displayName || 'A member').split(' ')[0];
 
                     // Create a fresh solo squad for the kicked user so they are NEVER orphaned!
@@ -398,12 +407,17 @@ export default async (req, res) => {
 
                     const squadData = squadSnap.data();
                     const members = squadData.members || [];
-                    const others = members.filter((m) => m !== authUser.uid);
+                    const children = await childrenOf(tx, db, authUser.uid);
+                    const childUids = children.map((c) => c.id);
+                    const others = members.filter((m) => m !== authUser.uid && !childUids.includes(m));
+                    removedChildren = [];
                     const myName = (meData.displayName || authUser.name || 'Someone').split(' ')[0];
 
                     if (squadData.ownerId === authUser.uid) {
                         if (transferToUid && others.includes(transferToUid)) {
-                            // Transfer leadership and move old owner to a fresh solo squad
+                            // Transfer leadership and move old owner to a fresh solo squad. Their children leave with them.
+                            children.forEach((c) => tx.delete(c.ref));
+                            removedChildren = childUids;
                             const newSoloRef = db.collection('squads').doc();
                             tx.set(newSoloRef, {
                                 ownerId: authUser.uid,
@@ -433,7 +447,7 @@ export default async (req, res) => {
                                 createdAt: Date.now(),
                             });
                         } else {
-                            // Disband: give every other member their own fresh solo squad, keep owner solo
+                            // Disband: give every other member their own fresh solo squad. The owner keeps their own children.
                             for (const memberUid of others) {
                                 const soloRef = db.collection('squads').doc();
                                 tx.set(soloRef, {
@@ -448,7 +462,7 @@ export default async (req, res) => {
                                 });
                             }
                             tx.update(squadRef, {
-                                members: [authUser.uid],
+                                members: [authUser.uid, ...childUids],
                                 pendingMembers: [],
                                 activeVote: FieldValue.delete(),
                             });
@@ -479,6 +493,7 @@ export default async (req, res) => {
                         });
                     }
                 });
+                await endChildSignIns();
 
                 return res.status(200).json({ ok: true });
             }
@@ -546,6 +561,7 @@ export default async (req, res) => {
                     ['support_tickets', 'userId'], ['feedback', 'uid'],
                     ['blocks', 'blocker'], ['blocks', 'blocked'],
                     ['reports', 'reporterUid'], ['reports', 'reportedUid'],
+                    ['childInvites', 'parentUid'],
                 ].map(([name, field]) => db.collection(name).where(field, '==', uid));
                 if (meData?.squadId) {
                     owned.push(db.collection('squads').doc(meData.squadId).collection('messages').where('senderId', '==', uid));
@@ -556,11 +572,12 @@ export default async (req, res) => {
                 }
                 await writer.close();
 
-                // 1. Remove from current squad cleanly
+                // 1. Remove from current squad cleanly, along with any child accounts
                 if (meData?.squadId) {
                     await db.runTransaction(async (tx) => {
-                        await detachFromPreviousSquadTx(tx, db, authUser.uid, meData, null);
-                    }).catch(() => {});
+                        removedChildren = await detachFromPreviousSquadTx(tx, db, authUser.uid, meData, null);
+                    });
+                    await endChildSignIns();
                 }
 
                 // 2. Remove from friends' lists
@@ -584,6 +601,7 @@ export default async (req, res) => {
 
                 await Promise.all([
                     meRef.delete().catch(() => {}),
+                    db.collection('tentPins').doc(authUser.uid).delete().catch(() => {}),
                     db.collection('public').doc('user_profiles').collection('users').doc(authUser.uid).delete().catch(() => {}),
                 ]);
 

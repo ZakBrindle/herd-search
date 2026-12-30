@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import ShareTentToggle from '../ShareTentToggle';
 import { FaTimes, FaTrash, FaMapMarkerAlt } from 'react-icons/fa';
 
 interface AreaOption {
@@ -10,6 +11,9 @@ interface MapActionModalProps {
     mode: 'tent' | 'vote';
     hasTentPin?: boolean;
     canDropHere?: boolean;
+    justSaved?: boolean;
+    tentShared?: boolean;
+    onShareTent?: (shared: boolean) => Promise<void>;
     areas?: AreaOption[];
     onClose: () => void;
     onStartMoveTent?: () => void;
@@ -22,6 +26,9 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
     mode,
     hasTentPin,
     canDropHere,
+    justSaved,
+    tentShared = false,
+    onShareTent,
     areas = [],
     onClose,
     onStartMoveTent,
@@ -81,11 +88,24 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                 {mode === 'tent' && (
                     <div>
                         <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.3rem', color: '#ffb74d' }}>
-                            ⛺ My Private Tent Pin
+                            ⛺ {justSaved ? 'Tent Pin Saved' : 'My Tent Pin'}
                         </h3>
                         <p style={{ margin: '0 0 1.25rem', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                            Only visible to you. Save your tent or camper spot so you can always find your way back at 3 AM.
+                            Save your tent or camper spot so you can always find your way back at 3 AM. Only you can see it unless you share it.
                         </p>
+
+                        {onShareTent && (
+                            <div style={{ marginBottom: '1.25rem' }}>
+                                <ShareTentToggle
+                                    on={tentShared}
+                                    disabled={busy}
+                                    onChange={async (on) => {
+                                        setBusy(true);
+                                        try { await onShareTent(on); } finally { setBusy(false); }
+                                    }}
+                                />
+                            </div>
+                        )}
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                             {canDropHere && onDropTentHere && (
@@ -97,7 +117,6 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                                         setBusy(true);
                                         try {
                                             await onDropTentHere();
-                                            onClose();
                                         } finally {
                                             setBusy(false);
                                         }

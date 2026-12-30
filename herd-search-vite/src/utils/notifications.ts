@@ -1,5 +1,5 @@
 import { arrayRemove, arrayUnion, doc, updateDoc } from 'firebase/firestore';
-import { getToken } from 'firebase/messaging';
+import { getToken, onMessage } from 'firebase/messaging';
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { db, getMessagingSafe } from '../firebase';
 import { isNativeApp } from './platform';
@@ -255,4 +255,41 @@ export async function unregisterDevicePushToken(uid: string): Promise<void> {
     } catch {
         // Ignore if user already signed out or doc deleted
     }
+}
+
+/** Shown by the phone itself even with the app open. Anything else becomes a message inside the app. */
+const ALWAYS_IN_TRAY = new Set(['test', 'come_back']);
+
+/**
+ * Alerts that arrive while the app is open. Phones leave showing those to the app, so without this they are lost.
+ * Returns a function that stops listening.
+ */
+export function listenForAlertsWhileOpen(show: (text: string) => void): () => void {
+    let stopped = false;
+    let stop: (() => void) | undefined;
+    const banner = (title?: string, body?: string) => { if (title || body) show([title, body].filter(Boolean).join(': ')); };
+    const keep = (remove: () => void) => { if (stopped) remove(); else stop = remove; };
+
+    if (isNativeApp) {
+        FirebaseMessaging.addListener('notificationReceived', ({ notification }) => banner(notification.title, notification.body))
+            .then((handle) => keep(() => { handle.remove(); }))
+            .catch(console.error);
+    } else {
+        getMessagingSafe().then((messaging) => {
+            if (!messaging) return;
+            keep(onMessage(messaging, async ({ notification, data }) => {
+                const title = notification?.title || data?.title, body = notification?.body || data?.body;
+                const type = data?.type || 'general';
+                if (title && ALWAYS_IN_TRAY.has(type) && Notification.permission === 'granted') {
+                    try {
+                        const worker = await getReadyMessagingServiceWorker();
+                        await worker.showNotification(title, { body, icon: '/logo-main.png', badge: '/logo-main.png', tag: type, data: { url: data?.url || '/' } });
+                        return;
+                    } catch (err) { console.warn('Could not show the alert in the tray:', err); }
+                }
+                banner(title, body);
+            }));
+        }).catch(console.error);
+    }
+    return () => { stopped = true; stop?.(); };
 }

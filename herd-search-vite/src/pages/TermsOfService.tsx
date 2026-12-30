@@ -48,7 +48,7 @@ export default function TermsOfService() {
             >
                 <h1 style={{ marginTop: 0, color: 'var(--secondary)', fontSize: '1.75rem' }}>Terms of Service</h1>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-                    Last Updated: June 2026
+                    Last Updated: December 2026
                 </p>
 
                 <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>1. Acceptance of Terms</h2>
@@ -77,7 +77,15 @@ export default function TermsOfService() {
                     You can report or block anyone from their profile, their request or their chat messages. We review reports, and may remove content or suspend accounts that break these terms.
                 </p>
 
-                <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>5. Privacy &amp; Account Deletion</h2>
+                <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>5. Child Accounts</h2>
+                <p style={{ color: 'var(--text-muted)' }}>
+                    You may only add a child if you are their parent or guardian. You are responsible for who is in your squad, because everyone in it can see your child&rsquo;s location. Tell your child about it before you set it up.
+                </p>
+                <p style={{ color: 'var(--text-muted)' }}>
+                    <strong style={{ color: '#ffb74d' }}>Important:</strong> a child&rsquo;s location only updates while Herd Search is open on their screen, and alerts may arrive late or not at all. It does not replace supervision. If a child is missing, tell festival staff straight away, or call 999.
+                </p>
+
+                <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>6. Privacy &amp; Account Deletion</h2>
                 <p style={{ color: 'var(--text-muted)' }}>
                     Please review our{' '}
                     <Link to="/privacypolicy" style={{ color: 'var(--secondary)', textDecoration: 'underline' }}>
@@ -90,7 +98,7 @@ export default function TermsOfService() {
                     .
                 </p>
 
-                <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>6. Contact</h2>
+                <h2 style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>7. Contact</h2>
                 <p style={{ color: 'var(--text-muted)', marginBottom: 0 }}>
                     Questions or support inquiries:{' '}
                     <a href={`mailto:${SUPPORT_EMAIL}`} style={{ color: 'var(--secondary)', textDecoration: 'underline' }}>

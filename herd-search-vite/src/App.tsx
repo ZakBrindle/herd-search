@@ -5,7 +5,7 @@ import inviteToSquadImg from './assets/inviteToSquad.png';
 import welcomeWaveImg from './assets/welcomeWave.png';
 import {
   FaMapMarkerAlt, FaCog, FaTrash, FaPencilAlt, FaMap, FaUserFriends, FaUser, FaTimes, FaGhost, FaComments, FaClock, FaChevronDown, FaCheckCircle, FaSync, FaChevronLeft, FaPlus, FaQrcode, FaCamera, FaStar, FaRegStar, FaTint, FaGem, FaUserPlus, FaFirstAid, FaCalendarAlt,
-  FaExpand, FaBars, FaVoteYea
+  FaExpand, FaBars, FaVoteYea, FaTag
 } from 'react-icons/fa';
 import {
   getRedirectResult
@@ -16,8 +16,7 @@ import {
   doc, onSnapshot, setDoc, getDoc, updateDoc, collection,
   query, where, getDocs, addDoc, deleteDoc, type DocumentData, limit, orderBy
 } from "firebase/firestore";
-import { auth, db, getMessagingSafe } from './firebase';
-import { onMessage } from "firebase/messaging";
+import { auth, db } from './firebase';
 import { apiPost, sendPushNotification } from './utils/apiClient';
 import { signInWithGoogle } from './utils/signIn';
 import { isNativeApp, PUBLIC_ORIGIN } from './utils/platform';
@@ -25,12 +24,19 @@ import { buyWithPlay, getPlayPrices, syncPlayPurchases } from './utils/playBilli
 import EmailSignIn from './components/EmailSignIn';
 import {
   getPushEnvironment,
+  listenForAlertsWhileOpen,
   normalizeNotificationPrefs,
   syncExistingPushToken,
 } from './utils/notifications';
 import NotificationPromptModal from './components/modals/NotificationPromptModal';
 import NotificationSettingsCard from './components/NotificationSettingsCard';
+import ChildAccountModal from './components/modals/ChildAccountModal';
+import ChildMemberActions from './components/ChildMemberActions';
 import MapPinsLayer, { TentPinMarker } from './components/MapPinsLayer';
+import { placeGpsReading, placeInArea } from './utils/locate';
+import ShareTentToggle from './components/ShareTentToggle';
+import ViewTentButton from './components/ViewTentButton';
+import { useFriendTents, useMyTent } from './hooks/useTents';
 import MapActionModal from './components/modals/MapActionModal';
 import DevSuiteModal from './components/modals/DevSuiteModal';
 import { isPrimaryDevUser } from './utils/devAccess';
@@ -40,10 +46,6 @@ import {
   isPointInPolygon,
   clusterUsers,
   formatRelativeTime,
-  distanceOutsideBoundsMeters,
-  findNearestArea,
-  OUT_OF_BOUNDS_DISTANCE_METERS,
-  OUT_OF_BOUNDS_DURATION_MS,
 } from './utils/mapGeometry';
 
 // --- Type Definitions ---
@@ -74,8 +76,8 @@ import {
   type FestivalId, type FestivalPreference,
 } from './festivals/calendar';
 import {
-  FESTIVALS, areasForFestival, demoWrappedDays, festivalForGps, gpsToMapPoint, mapImage, mapStyleFor, overlayImage,
-  WHOLE_MAP, closeUpFor, tentPinFor, withTentPin, type Calibrations, type FestivalArea, type MapView,
+  FESTIVALS, areasForFestival, demoWrappedDays, mapImage, mapStyleFor, overlayImage,
+  WHOLE_MAP, closeUpFor, tentPinFor, type Calibrations, type FestivalArea, type MapView,
 } from './festivals/festivals';
 
 
@@ -934,7 +936,11 @@ export default function App() {
     const checkTimer = () => {
       const elapsedMs = Date.now() - activeVote.createdAt;
       const totalDurationMs = 15 * 60 * 1000;
-      if (elapsedMs >= totalDurationMs) {
+      // A child's vote can settle it, but their phone may not end votes. The leader's does that.
+      const members = squadData?.ownerId === userData.uid ? squadData?.members ?? [] : [];
+      const cast = Object.values(activeVote.votes || {});
+      const settled = members.length > 0 && (['yes', 'no'].some((v) => cast.filter((c) => c === v).length > members.length / 2) || members.every((m: string) => activeVote.votes?.[m]));
+      if (elapsedMs >= totalDurationMs || settled) {
         autoEndVote(activeVote);
       }
     };
@@ -945,7 +951,7 @@ export default function App() {
     // Run every 10 seconds to check for timeout
     const timer = setInterval(checkTimer, 10000);
     return () => clearInterval(timer);
-  }, [activeVote, userData?.squadId]);
+  }, [activeVote, userData?.squadId, squadData?.members]);
 
   // UI timer ticker to force re-render Map active vote widget every second
   useEffect(() => {
@@ -979,6 +985,9 @@ export default function App() {
   const [showMapMenu, setShowMapMenu] = useState(false);
   const [isPlacingTent, setIsPlacingTent] = useState(false);
   const [mapActionModalMode, setMapActionModalMode] = useState<'tent' | 'vote' | null>(null);
+  const [tentJustSaved, setTentJustSaved] = useState(false);
+  /** Open when adding a child, or with one already in the squad to move them to a new phone. */
+  const [childModal, setChildModal] = useState<{ child?: UserData } | null>(null);
   const [showCustomiseProfile, setShowCustomiseProfile] = useState(false);
   const isZakDev = isPrimaryDevUser(currentUser?.email, currentUser?.emailVerified);
 
@@ -1291,135 +1300,20 @@ export default function App() {
     setIsUpdatingGps(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        // The festival comes from where they are standing, not from the map they have open
-        const gpsFestivalId = festivalForGps(latitude, longitude, calibrations, OUT_OF_BOUNDS_DISTANCE_METERS);
-        const gpsFestival = gpsFestivalId && FESTIVALS[gpsFestivalId];
-        const currentMapCalibration = gpsFestivalId && calibrations[gpsFestivalId];
-        const currentAreas = gpsFestivalId ? areasForFestival(allAreas, gpsFestivalId) : [];
-        if (!gpsFestival || !currentMapCalibration || currentAreas.length === 0 ||
-          currentMapCalibration.east === currentMapCalibration.west || currentMapCalibration.north === currentMapCalibration.south) {
-          setIsUpdatingGps(false);
-          return;
-        }
-
-        // Map (Lat, Lon) to (x, y) 0-1 range
-        const newPoint = gpsToMapPoint(gpsFestival, currentMapCalibration, latitude, longitude);
-
         // Check if we are in Ghost Mode
         if (uData.ghostMode && uData.ghostModeExpiry && uData.ghostModeExpiry > Date.now()) {
           console.log("GPS: Ghost Mode Active, skipping update");
           setIsUpdatingGps(false);
           return;
         }
-
-        // Determine which area the user is in
-        let foundArea: Area | null = null;
-        for (const area of currentAreas) {
-          if (isPointInPolygon(newPoint, area.polygon)) {
-            foundArea = area;
-            break;
-          }
-        }
-
-        const now = Date.now();
-        const FAR_OOB_STORAGE_KEY = 'herd_far_oob_since';
-        // An area or position saved at the other festival means nothing on this one's map
-        const cameFromOtherFestival = Boolean(uData.location) && festivalIdOf(uData.location) !== gpsFestivalId;
-        const hasValidLastArea = Boolean(
-          !cameFromOtherFestival &&
-          uData.lastKnownArea &&
-          !['unknown', 'Out of bounds', 'The Wilds'].includes(uData.lastKnownArea)
-        );
-        const isPrevLocationOnScreen = Boolean(
-          !cameFromOtherFestival &&
-          uData.location &&
-          uData.location.x >= 0 && uData.location.x <= 1 &&
-          uData.location.y >= 0 && uData.location.y <= 1
-        );
-        const isNewPointOnScreen =
-          newPoint.x >= 0 && newPoint.x <= 1 &&
-          newPoint.y >= 0 && newPoint.y <= 1;
-
-        let resolvedArea: string;
-        let resolvedLocation: Point;
-        let shouldUpdateLastKnown = false;
-
-        if (foundArea) {
-          // Inside a known festival area polygon -> clear any out-of-bounds dwell timer
-          localStorage.removeItem(FAR_OOB_STORAGE_KEY);
-          resolvedArea = foundArea.name;
-          resolvedLocation = newPoint;
-          shouldUpdateLastKnown = true;
-        } else {
-          // Outside all polygons: check real-world distance outside the calibrated map rectangle
-          const distOutsideMeters = distanceOutsideBoundsMeters(latitude, longitude, currentMapCalibration);
-
-          if (distOutsideMeters < OUT_OF_BOUNDS_DISTANCE_METERS) {
-            // Within 500m of festival grounds (e.g. near Glamping edge) -> stay at last known area (or nearest area)
-            localStorage.removeItem(FAR_OOB_STORAGE_KEY);
-            if (hasValidLastArea) {
-              resolvedArea = uData.lastKnownArea!;
-            } else {
-              const nearest = findNearestArea(newPoint, currentAreas);
-              resolvedArea = nearest ? nearest.name : gpsFestival.edgeArea;
-              shouldUpdateLastKnown = true;
-            }
-            resolvedLocation = isNewPointOnScreen
-              ? newPoint
-              : isPrevLocationOnScreen
-                ? uData.location!
-                : {
-                    x: Math.max(0.04, Math.min(0.96, newPoint.x)),
-                    y: Math.max(0.04, Math.min(0.96, newPoint.y)),
-                  };
-          } else {
-            // 500m+ outside bounds: require staying out for > 5 minutes before switching to 'Out of bounds'
-            const storedSince = Number(localStorage.getItem(FAR_OOB_STORAGE_KEY) || 0);
-            const farOobSince = storedSince > 0 ? storedSince : now;
-            if (!storedSince) {
-              localStorage.setItem(FAR_OOB_STORAGE_KEY, String(farOobSince));
-            }
-
-            if (now - farOobSince < OUT_OF_BOUNDS_DURATION_MS && !cameFromOtherFestival) {
-              // Still inside the 5-minute grace window -> hold last known area & last on-screen pin
-              resolvedArea = hasValidLastArea
-                ? uData.lastKnownArea!
-                : (findNearestArea(newPoint, currentAreas)?.name || gpsFestival.edgeArea);
-              resolvedLocation = isPrevLocationOnScreen
-                ? uData.location!
-                : {
-                    x: Math.max(0.04, Math.min(0.96, newPoint.x)),
-                    y: Math.max(0.04, Math.min(0.96, newPoint.y)),
-                  };
-            } else {
-              // Confirmed >500m out for >5 minutes -> genuinely outside festival grounds
-              resolvedArea = 'Out of bounds';
-              resolvedLocation = isPrevLocationOnScreen
-                ? uData.location!
-                : {
-                    x: Math.max(0.04, Math.min(0.96, newPoint.x)),
-                    y: Math.max(0.04, Math.min(0.96, newPoint.y)),
-                  };
-            }
-          }
+        const update = placeGpsReading(pos.coords.latitude, pos.coords.longitude, uData, calibrations, allAreas);
+        if (!update) {
+          setIsUpdatingGps(false);
+          return;
         }
 
         try {
-          const updateData: Record<string, unknown> = {
-            location: { x: resolvedLocation.x, y: resolvedLocation.y, festivalId: gpsFestivalId },
-            lastUpdate: now,
-            currentArea: resolvedArea,
-            staleNotificationSent: false
-          };
-
-          if (shouldUpdateLastKnown && resolvedArea !== 'Out of bounds') {
-            updateData.lastKnownArea = resolvedArea;
-          } else if (cameFromOtherFestival) {
-            updateData.lastKnownArea = 'unknown';
-          }
-
-          await updateDoc(getUserDocRef(currentUserUid), updateData);
+          await updateDoc(getUserDocRef(currentUserUid), { ...update });
           setGpsTimeoutCount(0);
           setGpsHasLocation(true);
         } catch (e) { console.error("Error updating GPS location", e); }
@@ -1502,8 +1396,8 @@ export default function App() {
   // --- Refs ---
   const mapImageRef = useRef<HTMLImageElement>(null);
   const highQuality = Boolean(userData?.useHighQualityImages);
-  // Forcing icons off is for the loose Beat-Herder icon layers; a map without them would just lose its labels
-  const hideIcons = Boolean(userData?.mapNoIcons) || (forceNoIcons && festival.hasIconLayers);
+  // Saved to the account, so it stays off until they turn it back on. The field keeps the name older app versions use.
+  const hideLabels = Boolean(userData?.mapNoIcons);
   // --- Close-ups of a large site ---
   const closeUps = festival.closeUps;
   const [chosenView, setChosenView] = useState<{ festivalId: FestivalId; view: MapView } | null>(null);
@@ -1528,7 +1422,7 @@ export default function App() {
     const middle = mapView.size > 0.99 && userData?.location && isOnThisMap(userData) ? userData.location : { x: from.x + from.size / 2, y: from.y + from.size / 2 };
     return fullscreenAround(middle.x, middle.y, Math.min(FULLSCREEN_SIZE, mapView.size));
   };
-  const mapSrc = mapImage(festival, hideIcons ? 'noIcons' : mapStyleFor(userData?.mapPreference, new Date(clock).getHours()), highQuality);
+  const mapSrc = mapImage(festival, mapStyleFor(userData?.mapPreference, new Date(clock).getHours()), highQuality, !hideLabels);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const currentPolygonPoints = useRef<Point[]>([]);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2130,26 +2024,40 @@ export default function App() {
     return areas.find(area => isPointInPolygon(point, area.polygon)) || null;
   };
 
-  const myTentPin = tentPinFor(userData?.tentPin, festivalId);
+  const myTent = useMyTent(currentUser?.uid, userData?.tentPin);
+  const myTentPin = tentPinFor(myTent.stored, festivalId);
+  const friendTents = useFriendTents(friendsData, festivalId);
 
-  const saveTentPinAt = async (pos: Point) => {
-    if (!currentUser) return;
+  const changeTentSharing = async (shared: boolean) => {
     try {
-      await updateDoc(getUserDocRef(currentUser.uid), {
-        tentPin: withTentPin(userData?.tentPin, festivalId, { x: pos.x, y: pos.y, updatedAt: Date.now() }),
-      });
-      setIsPlacingTent(false);
-      showAlert("⛺ Private Tent Pin saved on your map!");
+      await myTent.setShared(shared);
     } catch (err) {
-      console.error("Failed to save tent pin:", err);
-      showAlert("Could not save Tent Pin.");
+      console.error("Failed to change tent sharing:", err);
+      showAlert("Could not change tent sharing. Please try again.");
     }
   };
+
+  const saveTentPinAt = (pos: Point) => {
+    if (!currentUser) return;
+    // Not waited for: with no signal the pin is kept on the phone and sent later
+    myTent.savePin(festivalId, { x: pos.x, y: pos.y, updatedAt: Date.now() }).catch((err) => {
+      console.error("Failed to save tent pin:", err);
+      showAlert("Could not save Tent Pin.");
+    });
+    setIsPlacingTent(false);
+    // The tent window says it is saved, and is where sharing is turned on
+    setTentJustSaved(true);
+    setMapActionModalMode('tent');
+  };
+
+  const friendTentMarkers = friendTents.tents.map(({ uid, pin }) => (
+    <TentPinMarker key={uid} tentPin={pin} label={`${(friendsData.find((f) => f.uid === uid)?.displayName || 'Friend').split(' ')[0]}'s Tent`} onClick={() => friendTents.hide(uid)} />
+  ));
 
   const handleClearTentPin = async () => {
     if (!currentUser) return;
     try {
-      await updateDoc(getUserDocRef(currentUser.uid), { tentPin: withTentPin(userData?.tentPin, festivalId, null) });
+      await myTent.savePin(festivalId, null);
       showAlert("Tent Pin removed.");
     } catch (err) {
       console.error("Failed to remove tent pin:", err);
@@ -2195,24 +2103,8 @@ export default function App() {
 
   const handleManualCheckIn = async (area: Area) => {
     if (!currentUser || !area.polygon) return;
-    let cx = 0, cy = 0;
-    area.polygon.forEach(p => {
-      cx += p.x;
-      cy += p.y;
-    });
-    const centroid = {
-      x: cx / area.polygon.length,
-      y: cy / area.polygon.length,
-    };
-
     try {
-      await updateDoc(getUserDocRef(currentUser.uid), {
-        location: { ...centroid, festivalId: area.festivalId },
-        currentArea: area.name,
-        lastKnownArea: area.name,
-        lastUpdate: Date.now(),
-        staleNotificationSent: false
-      });
+      await updateDoc(getUserDocRef(currentUser.uid), { ...placeInArea(area) });
 
       // Notify squadmates when a friend checks in (respects each member's friendCheckIns preference server-side)
       if (userData?.squadId) {
@@ -2859,13 +2751,24 @@ export default function App() {
     setActiveModal(null);
     showConfirm(
       userData?.squadOwnerId === userData?.uid
-        ? "Disband your squad? All members will move to their own solo squads."
+        ? `Disband your squad? All ${myChildren.length ? 'other grown-ups' : 'members'} will move to their own solo squads.${myChildren.length ? ' Your child accounts stay with you.' : ''}`
         : "Are you sure you want to leave the squad?",
       handleLeaveSquadConfirmed
     );
   };
 
-  const handleAcceptSquadInvite = async (invite: DocumentData) => {
+  const myChildren = friendsData.filter((f) => f.isChild && f.parentUid === currentUser?.uid);
+
+  /** Children cannot be in a squad without their parent, so joining another one ends their accounts. */
+  const joinAfterWarning = (join: () => void) => {
+    if (myChildren.length === 0) return join();
+    const names = new Intl.ListFormat('en-GB').format(myChildren.map((c) => c.displayName || 'your child'));
+    showConfirm(`Joining another squad removes ${names} from Herd Search. You would need to add them again. Join anyway?`, join, 'Join');
+  };
+
+  const handleAcceptSquadInvite = (invite: DocumentData) => joinAfterWarning(() => acceptSquadInvite(invite));
+
+  const acceptSquadInvite = async (invite: DocumentData) => {
     try {
       await apiPost('/api/squad-actions', { action: 'acceptSquadInvite', inviteId: invite.id });
       setActiveModal(null);
@@ -3101,27 +3004,10 @@ export default function App() {
     }
   }, [currentUser?.uid, userData?.notificationPrefs]);
 
-  // Foreground FCM Listener (safe on unsupported browsers)
+  // Alerts that arrive while the app is open
   useEffect(() => {
     if (!currentUser) return;
-    let unsub: (() => void) | null = null;
-    let cancelled = false;
-
-    getMessagingSafe().then((msgInstance) => {
-      if (!msgInstance || cancelled) return;
-      unsub = onMessage(msgInstance, (payload) => {
-        const title = payload.notification?.title || payload.data?.title;
-        const body = payload.notification?.body || payload.data?.body;
-        if (title || body) {
-          showAlert(`${title ? title + ': ' : ''}${body || ''}`);
-        }
-      });
-    });
-
-    return () => {
-      cancelled = true;
-      if (unsub) unsub();
-    };
+    return listenForAlertsWhileOpen(showAlert);
   }, [currentUser]);
 
   // Listen to Squad Data for activeVote
@@ -3423,7 +3309,9 @@ export default function App() {
     }
   };
 
-  const handleAcceptLinkedRequest = async (friendReq: DocumentData, squadInvite?: DocumentData) => {
+  const handleAcceptLinkedRequest = (friendReq: DocumentData, squadInvite?: DocumentData) => joinAfterWarning(() => acceptLinkedRequest(friendReq, squadInvite));
+
+  const acceptLinkedRequest = async (friendReq: DocumentData, squadInvite?: DocumentData) => {
     if (!currentUser) return;
     try {
       const targetInvite = squadInvite || incomingSquadInvites.find(inv => inv.id === friendReq.linkedSquadInviteId || (inv.from === friendReq.from && inv.linkedFriendRequestId === friendReq.id));
@@ -3498,7 +3386,9 @@ export default function App() {
     }
   };
 
-  const handleSendSquadJoinRequest = async (squadId: string, leaderUid: string) => {
+  const handleSendSquadJoinRequest = (squadId: string, leaderUid: string) => joinAfterWarning(() => sendSquadJoinRequest(squadId, leaderUid));
+
+  const sendSquadJoinRequest = async (squadId: string, leaderUid: string) => {
     if (!currentUser || !userData) return;
     try {
       if (userData.squadId === squadId) {
@@ -4204,16 +4094,14 @@ export default function App() {
           )}
 
           {/* Map */}
-          {/* Zoomed in, a finger moves the map. Showing all of it, up and down still scroll the page. */}
-          <div ref={mapGestures.frameRef} className="map-container" style={{ aspectRatio: '1400 / 1055', touchAction: mapView.size < 1 ? 'none' : 'pan-y' }}>
-            {/* Compact Top-Left Burger Menu (Water, Med Tent, Tent Pin, Vote We Go) */}
+          {/* Map tools. Outside the map frame, which would cut the open menu off, and above everything on the map */}
+          <div style={{ position: 'relative', height: 0, zIndex: 60 }}>
             <div
               onClick={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
                 top: '12px',
                 left: '12px',
-                zIndex: 28,
               }}
             >
               <button
@@ -4273,6 +4161,38 @@ export default function App() {
                 >
                   <button
                     type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={!hideLabels}
+                    onClick={() => {
+                      setShowMapMenu(false);
+                      if (currentUser) updateDoc(getUserDocRef(currentUser.uid), { mapNoIcons: !hideLabels }).catch(console.error);
+                    }}
+                    style={{
+                      width: '100%',
+                      minHeight: '44px',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: hideLabels ? 'transparent' : 'rgba(3, 218, 198, 0.16)',
+                      color: '#fff',
+                      fontSize: '0.88rem',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <FaTag color="var(--secondary)" size={14} /> Labels
+                    </span>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: hideLabels ? '#888' : 'var(--secondary)' }}>
+                      {hideLabels ? 'OFF' : 'ON'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     role="menuitem"
                     onClick={() => {
                       setWaterMapExpiry((prev) => (prev ? null : Date.now() + 5 * 60 * 1000));
@@ -4302,7 +4222,7 @@ export default function App() {
                     </span>
                   </button>
 
-                  <button
+                  {festival.medOverlay && <button
                     type="button"
                     role="menuitem"
                     onClick={() => {
@@ -4331,7 +4251,7 @@ export default function App() {
                     <span style={{ fontSize: '0.72rem', fontWeight: 700, color: medTentMapExpiry ? '#ff5252' : '#888' }}>
                       {medTentMapExpiry ? 'ON' : 'OFF'}
                     </span>
-                  </button>
+                  </button>}
 
                   <button
                     type="button"
@@ -4396,7 +4316,9 @@ export default function App() {
                 </div>
               )}
             </div>
-
+          </div>
+          {/* Zoomed in, a finger moves the map. Showing all of it, up and down still scroll the page. */}
+          <div ref={mapGestures.frameRef} className="map-container" style={{ aspectRatio: '1400 / 1055', touchAction: mapView.size < 1 ? 'none' : 'pan-y' }}>
             {/* Private Tent Pin + Tap-Capture Placement Overlay */}
             <MapPinsLayer
               view={mapView}
@@ -4436,13 +4358,14 @@ export default function App() {
               <FaExpand size={16} />
             </button>
 
-            {!isPlacingTent && (
-              <MapViewControls closeUps={closeUps} view={mapView} startCloseUp={festival.startCloseUp} onChange={showView} people={peopleOnThisMap} />
+            {!isPlacingTent && !showMapMenu && (
+              <MapViewControls closeUps={closeUps} view={mapView} onChange={showView} people={peopleOnThisMap} />
             )}
 
             {/* The map and everything pinned to it. For a close-up this is larger than its frame and slides behind it. */}
             <div ref={mapGestures.layerRef} style={mapGestures.layerStyle}>
             {myTentPin && <TentPinMarker tentPin={myTentPin} onClick={() => setMapActionModalMode('tent')} />}
+            {friendTentMarkers}
             <img
               ref={mapImageRef}
               src={mapSrc}
@@ -4849,7 +4772,7 @@ export default function App() {
                 </button>
               </div>
 
-              <MapViewControls closeUps={closeUps} view={fullscreenView} startCloseUp={festival.startCloseUp} people={peopleOnThisMap} fullscreen sideways={seesFullHeight(fullscreenView)} onChange={showFullscreen} />
+              <MapViewControls closeUps={closeUps} view={fullscreenView} people={peopleOnThisMap} fullscreen sideways={seesFullHeight(fullscreenView)} onChange={showFullscreen} />
 
               {/* Map Container Viewport */}
               <div style={{ position: 'relative', width: '100%', flexShrink: 0, aspectRatio: '1400 / 1055' }}>
@@ -4919,6 +4842,8 @@ export default function App() {
                   />
                 )}
 
+                {myTentPin && <TentPinMarker tentPin={myTentPin} onClick={() => { setIsFullscreenMap(false); setMapActionModalMode('tent'); }} />}
+                {friendTentMarkers}
                 <canvas
                   ref={fullscreenCanvasRef}
                   className="map-canvas"
@@ -5597,7 +5522,7 @@ export default function App() {
             )}
 
             {/* Invite Button for Squad Leaders */}
-            {getSquadLeaderUid() === userData?.uid && friendsData.length > 0 && (
+            {getSquadLeaderUid() === userData?.uid && (friendsData.length > 0 || hasActiveSubscription(userData)) && (
               <div
                 className="card"
                 onClick={() => setActiveModal('inviteToSquad')}
@@ -6524,6 +6449,12 @@ export default function App() {
                 </div>
               )}
 
+              <div style={{ width: '100%', marginBottom: '20px' }}>
+                <h3 style={{ fontSize: '1.1rem', marginBottom: '12px' }}>⛺ My Tent</h3>
+                <ShareTentToggle on={myTent.shared} onChange={changeTentSharing} />
+                {!myTent.stored && <p style={{ margin: '8px 2px 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>You have not pinned your tent yet. Use My Tent Pin in the map menu.</p>}
+              </div>
+
               <FestivalPicker preference={festivalPreference} scheduledFestivalId={scheduledFestivalId} onChoose={chooseFestival} />
 
               {/* Map Preference */}
@@ -6546,28 +6477,22 @@ export default function App() {
                     position: 'relative'
                   }}>
                     {(() => {
-                      const isNoIconsToggled = !!userData?.mapNoIcons;
-                      if (isNoIconsToggled) {
-                        return <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'noIcons', false)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />;
-                      }
-
                       const pref = userData?.mapPreference;
                       if (!pref || pref === 'dynamic' || pref === 'cartoon') {
                         return (
                           <>
-                            <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'light', highQuality)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
-                            <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'dark', highQuality)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
+                            <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'light', highQuality, !hideLabels)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
+                            <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, 'dark', highQuality, !hideLabels)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
                             <div style={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: '2px', background: 'rgba(255,255,255,0.2)', transform: 'translateX(-50%)' }} />
                           </>
                         );
                       }
-                      return <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, mapStyleFor(pref, 12), highQuality)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />;
+                      return <div style={{ flex: 1, backgroundImage: `url("${mapImage(festival, mapStyleFor(pref, 12), highQuality, !hideLabels)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} />;
                     })()}
                   </div>
 
                   <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
                     <button
-                      disabled={!!userData?.mapNoIcons}
                       onClick={() => {
                         if (currentUser) {
                           updateDoc(getUserDocRef(currentUser.uid), { mapPreference: 'cartoon_light' }).catch(console.error);
@@ -6580,17 +6505,15 @@ export default function App() {
                         color: userData?.mapPreference === 'cartoon_light' ? '#000' : '#fff',
                         border: userData?.mapPreference === 'cartoon_light' ? 'none' : '1px solid #333',
                         borderRadius: '12px',
-                        cursor: userData?.mapNoIcons ? 'not-allowed' : 'pointer',
+                        cursor: 'pointer',
                         fontWeight: 'bold',
                         transition: 'all 0.2s',
-                        fontSize: '0.85rem',
-                        opacity: userData?.mapNoIcons ? 0.4 : 1
+                        fontSize: '0.85rem'
                       }}
                     >
                       Cartoon Light
                     </button>
                     <button
-                      disabled={!!userData?.mapNoIcons}
                       onClick={() => {
                         if (currentUser) {
                           updateDoc(getUserDocRef(currentUser.uid), { mapPreference: 'cartoon_dark' }).catch(console.error);
@@ -6603,17 +6526,15 @@ export default function App() {
                         color: userData?.mapPreference === 'cartoon_dark' ? '#000' : '#fff',
                         border: userData?.mapPreference === 'cartoon_dark' ? 'none' : '1px solid #333',
                         borderRadius: '12px',
-                        cursor: userData?.mapNoIcons ? 'not-allowed' : 'pointer',
+                        cursor: 'pointer',
                         fontWeight: 'bold',
                         transition: 'all 0.2s',
-                        fontSize: '0.85rem',
-                        opacity: userData?.mapNoIcons ? 0.4 : 1
+                        fontSize: '0.85rem'
                       }}
                     >
                       Cartoon Dark
                     </button>
                     <button
-                      disabled={!!userData?.mapNoIcons}
                       onClick={() => {
                         if (currentUser) {
                           updateDoc(getUserDocRef(currentUser.uid), { mapPreference: 'satellite' }).catch(console.error);
@@ -6626,11 +6547,10 @@ export default function App() {
                         color: userData?.mapPreference === 'satellite' ? '#000' : '#fff',
                         border: userData?.mapPreference === 'satellite' ? 'none' : '1px solid #333',
                         borderRadius: '12px',
-                        cursor: userData?.mapNoIcons ? 'not-allowed' : 'pointer',
+                        cursor: 'pointer',
                         fontWeight: 'bold',
                         transition: 'all 0.2s',
-                        fontSize: '0.85rem',
-                        opacity: userData?.mapNoIcons ? 0.4 : 1
+                        fontSize: '0.85rem'
                       }}
                     >
                       Aerial
@@ -6640,14 +6560,13 @@ export default function App() {
                   <div
                     className="card"
                     onClick={() => {
-                      if (userData?.mapNoIcons) return;
                       if (currentUser) {
                         const isDynamic = !userData?.mapPreference || userData.mapPreference === 'dynamic' || userData.mapPreference === 'cartoon';
                         updateDoc(getUserDocRef(currentUser.uid), { mapPreference: isDynamic ? 'cartoon_light' : 'dynamic' }).catch(console.error);
                       }
                     }}
                     style={{
-                      cursor: userData?.mapNoIcons ? 'not-allowed' : 'pointer',
+                      cursor: 'pointer',
                       backgroundColor: (!userData?.mapPreference || userData?.mapPreference === 'dynamic' || userData?.mapPreference === 'cartoon') ? '#333' : '#1e1e1e',
                       border: (!userData?.mapPreference || userData?.mapPreference === 'dynamic' || userData?.mapPreference === 'cartoon') ? '2px solid #03dac6' : '1px solid #333',
                       alignItems: 'center',
@@ -6655,8 +6574,7 @@ export default function App() {
                       display: 'flex',
                       flexDirection: 'row',
                       width: '100%',
-                      boxSizing: 'border-box',
-                      opacity: userData?.mapNoIcons ? 0.4 : 1
+                      boxSizing: 'border-box'
                     }}
                   >
                     <div style={{ flex: 1 }}>
@@ -6712,10 +6630,10 @@ export default function App() {
                     />
                   </div>
 
-                  {/* High Quality Map Images & Hide Map Icons Toggles */}
+                  {/* High Quality Map Images & Hide Map Labels Toggles */}
                   {showUncompressedMapImages && (
                     <>
-                      {/* Hide Map Icons Toggle */}
+                      {/* Hide Map Labels Toggle */}
                       <div
                         className="card"
                         onClick={() => {
@@ -6738,9 +6656,9 @@ export default function App() {
                         }}
                       >
                         <div style={{ flex: 1 }}>
-                          <h4 style={{ margin: 0, color: userData?.mapNoIcons ? '#03dac6' : 'white' }}>Hide Map Icons</h4>
+                          <h4 style={{ margin: 0, color: userData?.mapNoIcons ? '#03dac6' : 'white' }}>Hide Map Labels</h4>
                           <p style={{ margin: 0, fontSize: '0.8rem', color: '#888' }}>
-                            Uses the {festival.name} map without icons and names
+                            Leaves the names off the map. Also in the map's own menu.
                           </p>
                         </div>
                         <div style={{
@@ -7698,7 +7616,8 @@ export default function App() {
               </div>
               <h2 style={{ marginBottom: '0.25rem', fontSize: '1.4rem' }}>{selectedMember.displayName}</h2>
 
-              <div
+              {selectedMember.isChild && <p style={{ margin: '0 0 0.5rem', fontSize: '0.8rem', color: '#ffd93d', fontWeight: 700 }}>🚩 Child account</p>}
+              {!selectedMember.isChild && <div
                 onClick={() => {
                   if (selectedMember.uid === userData?.uid && tierNow(selectedMember) !== 'festival') {
                     setSelectedMember(null);
@@ -7724,7 +7643,29 @@ export default function App() {
                 }}
               >
                 {(PLANS.find(p => p.id === tierNow(selectedMember))?.name || 'Free Plan')}
-              </div>
+              </div>}
+
+              {selectedMember.isChild && (
+                <ChildMemberActions
+                  child={friendsData.find((f) => f.uid === selectedMember.uid) || selectedMember}
+                  isParent={selectedMember.parentUid === currentUser?.uid}
+                  onMessage={showAlert}
+                  onNewPhone={() => { setChildModal({ child: selectedMember }); setSelectedMember(null); setActiveModal(null); }}
+                  onRemove={() => {
+                    const child = selectedMember;
+                    setSelectedMember(null);
+                    setActiveModal(null);
+                    showConfirm(`Remove ${child.displayName}'s account? Their phone is signed out and everything saved about them is deleted.`, async () => {
+                      try {
+                        await apiPost('/api/child-accounts', { action: 'remove', childUid: child.uid });
+                        showAlert(`${child.displayName} was removed.`);
+                      } catch (e) {
+                        showAlert(e instanceof Error ? e.message : 'Could not remove the account.');
+                      }
+                    }, 'Remove');
+                  }}
+                />
+              )}
 
               {selectedMemberContext !== 'friend' && selectedMember.uid !== userData?.uid && (() => {
                 const isMemberGhosted = Boolean(
@@ -7748,7 +7689,7 @@ export default function App() {
                 );
               })()}
 
-              {selectedMember.uid !== userData?.uid && (
+              {selectedMember.uid !== userData?.uid && !selectedMember.isChild && (
                 <div style={{ marginBottom: '1.5rem', fontSize: '0.85rem' }}>
                   {userData?.friends?.includes(selectedMember.uid) ? (
                     <span style={{ color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '600' }}>
@@ -7902,8 +7843,8 @@ export default function App() {
                 </div>
               )}
 
-              {/* View Schedule Button */}
-              <button
+              {/* View Schedule Button. A child's schedule is their parent's. */}
+              {!selectedMember.isChild && <button
                 onClick={() => {
                   setScheduleTabUser(selectedMember);
                   setActiveTab('schedule');
@@ -7927,10 +7868,10 @@ export default function App() {
               >
                 <FaClock />
                 {selectedMember.uid === userData?.uid ? 'View My Schedule' : `View Schedule`}
-              </button>
+              </button>}
 
               {/* Squad Actions */}
-              {selectedMember.uid !== userData?.uid && selectedMember.squadId === userData?.squadId && (
+              {selectedMember.uid !== userData?.uid && !selectedMember.isChild && selectedMember.squadId === userData?.squadId && (
                 <button
                   onClick={() => handleSearchForMember(selectedMember)}
                   className="btn w-full"
@@ -7947,6 +7888,22 @@ export default function App() {
                 >
                   🏮 Let them know you're searching!
                 </button>
+              )}
+
+              {selectedMember.uid !== userData?.uid && friendsData.some((f) => f.uid === selectedMember.uid && f.tentShared) && (
+                <ViewTentButton
+                  key={selectedMember.uid}
+                  uid={selectedMember.uid}
+                  festivalId={festivalId}
+                  onView={(tentFestival, pin) => {
+                    if (tentFestival !== festivalId) chooseFestival(tentFestival);
+                    friendTents.show(selectedMember.uid);
+                    setSelectedMember(null);
+                    setActiveTab('map');
+                    const views = FESTIVALS[tentFestival].closeUps;
+                    setChosenView({ festivalId: tentFestival, view: views[closeUpFor(pin, views)] ?? WHOLE_MAP });
+                  }}
+                />
               )}
 
               {/* Check-in / Vote we go for the location under the user (strictly blocked for Ghost Mode & non-squad friends!) */}
@@ -8040,7 +7997,7 @@ export default function App() {
 
               <div style={{ marginTop: '1.5rem', paddingTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
                 {/* Kick from Squad */}
-                {getSquadLeaderUid() === userData?.uid && selectedMember.squadId === userData?.squadId && selectedMember.uid !== userData?.uid && (
+                {getSquadLeaderUid() === userData?.uid && selectedMember.squadId === userData?.squadId && selectedMember.uid !== userData?.uid && !selectedMember.isChild && (
                   <button onClick={() => handleKickMember(selectedMember)} className="btn btn-danger w-full">Kick from Squad</button>
                 )}
 
@@ -8083,7 +8040,7 @@ export default function App() {
                 )}
 
                 {/* Report or block */}
-                {selectedMember.uid !== userData?.uid && (
+                {selectedMember.uid !== userData?.uid && !selectedMember.isChild && (
                   <div style={{ display: 'flex', gap: '10px', margin: '0.5rem 0' }}>
                     {(['report', 'block'] as const).map(view => (
                       <button
@@ -8777,6 +8734,21 @@ export default function App() {
                       )
                     })}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const leader = userData;
+                    if (!hasActiveSubscription(leader) && !leader.isDev) { setActiveModal(null); navigate('/upgrade'); return; }
+                    if ((squadData?.members?.length ?? 1) >= (TIER_LIMITS[leader.tier || 'free'] ?? 0) + 1) { showAlert('Your squad is full. Upgrade your plan to add your child.'); return; }
+                    setActiveModal(null);
+                    setChildModal({});
+                  }}
+                  className="btn w-full"
+                  style={{ marginTop: '1rem', padding: '14px', borderRadius: '12px', fontWeight: 'bold', background: 'rgba(255, 217, 61, 0.12)', color: '#ffd93d', border: '1px solid rgba(255, 217, 61, 0.4)' }}
+                >
+                  🚩 Invite Child Account
+                </button>
               </div>
             )}
 
@@ -8805,6 +8777,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {childModal && <ChildAccountModal child={childModal.child} onClose={() => setChildModal(null)} />}
 
       {activeModal === 'addFriend' && (
         <div className="modal-overlay" onClick={() => setActiveModal(null)}>
@@ -9098,11 +9072,17 @@ export default function App() {
           hasTentPin={Boolean(myTentPin)}
           canDropHere={Boolean(userData?.location) && isOnThisMap(userData!)}
           areas={areas}
-          onClose={() => setMapActionModalMode(null)}
+          justSaved={tentJustSaved}
+          tentShared={myTent.shared}
+          onShareTent={changeTentSharing}
+          onClose={() => {
+            setMapActionModalMode(null);
+            setTentJustSaved(false);
+          }}
           onStartMoveTent={() => setIsPlacingTent(true)}
           onDropTentHere={async () => {
             if (userData?.location && isOnThisMap(userData)) {
-              await saveTentPinAt(userData.location);
+              saveTentPinAt(userData.location);
             }
           }}
           onClearTent={handleClearTentPin}

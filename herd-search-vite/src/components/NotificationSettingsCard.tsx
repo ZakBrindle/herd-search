@@ -3,6 +3,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { FaBell, FaBellSlash, FaChevronDown, FaPaperPlane } from 'react-icons/fa';
 import { db } from '../firebase';
 import { apiPost } from '../utils/apiClient';
+import { isNativeApp } from '../utils/platform';
 import {
     getPushEnvironment,
     normalizeNotificationPrefs,
@@ -158,10 +159,13 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
                 return;
             }
 
+            // The Android app cannot put an alert in the tray while it is open, so leave time to go to the home screen
+            if (isNativeApp) setTestStatus({ ok: true, text: 'Press your home button now. The test arrives in about 8 seconds.' });
             const res = await apiPost<{ success?: boolean; successCount?: number; failureCount?: number }>(
                 '/api/send-notification',
                 {
                     type: 'test',
+                    wait: isNativeApp,
                     title: 'Herd Search Test 🔔',
                     body: 'Push notifications are working on this device!',
                     data: { url: '/?tab=profile' },
@@ -169,9 +173,13 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
             );
 
             if ((res.successCount || 0) > 0) {
-                const msg = 'Test notification sent! Check your notification tray.';
-                setTestStatus({ ok: true, text: msg });
-                onFeedback?.(msg);
+                // Not as a banner, which would cover the alert itself
+                setTestStatus({
+                    ok: true,
+                    text: isNativeApp
+                        ? 'Test sent. If you stayed in the app it shows at the top of the screen. To see it in the tray, try again and go to your home screen.'
+                        : 'Test sent. Nothing there? Check that this device allows notifications from your browser or Herd Search, and that Do Not Disturb is off.',
+                });
             } else {
                 const msg = 'No active push subscription responded. Try toggling Push Notifications off and back on.';
                 setTestStatus({ ok: false, text: msg });

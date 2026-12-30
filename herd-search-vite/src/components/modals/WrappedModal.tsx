@@ -56,6 +56,7 @@ const AREA_LOGO_MAP: Record<string, string> = {
     'bushrocker hi-fi': '/area-logos/Bushrocker Hi-Fi.png',
     'garage': '/area-logos/Garage.png',
     'glamping': '/area-logos/Glamping.png',
+    'caravans': '/area-logos/Caravans.png',
     'launderette': '/area-logos/Launderette.png',
     'smoking tentacles': '/area-logos/Smoking Tentacles.png',
     'sunrise': '/area-logos/Sunrise.png',

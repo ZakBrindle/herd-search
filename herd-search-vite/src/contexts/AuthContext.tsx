@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { type User, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, onSnapshot, getDoc, setDoc, updateDoc, collection, addDoc, deleteField, type DocumentData } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { isChildUid } from '../kids/flags';
 import { getNewAccountName } from '../utils/signIn';
 import type { StoredTentPin } from '../festivals/festivals';
 import {
@@ -55,6 +56,12 @@ export type UserData = DocumentData & {
     markerFadeHours?: number;
     festivalPreference?: string;
     tentPin?: StoredTentPin | null;
+    /** Friends may ask for my tent. Its place is in tentPins/{uid}. */
+    tentShared?: boolean;
+    /** Child accounts only. */
+    isChild?: boolean;
+    parentUid?: string;
+    comeBack?: { at: number; from: string; area: string | null; location: UserLocation | null };
 };
 
 interface AuthContextType {
@@ -85,6 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             try {
                 if (user) {
                     setCurrentUser(user);
+                    // The server makes everything a child's account needs, and its parent decides when it ends
+                    if (isChildUid(user.uid)) return;
                     const userRef = doc(db, 'users', user.uid);
                     const publicProfileRef = doc(db, 'public/user_profiles/users', user.uid);
 
@@ -189,6 +198,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             (docSnap) => {
                 if (docSnap.exists()) {
                     setUserData(docSnap.data() as UserData);
+                } else if (isChildUid(currentUser.uid) && !docSnap.metadata.fromCache) {
+                    firebaseSignOut(auth).catch(console.error); // their parent has removed them
                 }
             },
             (err) => {

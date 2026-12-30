@@ -1,10 +1,11 @@
+import { existsSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     KNOWN_EDITIONS, currentOrNextEdition, festivalForDate, festivalIdOf, resolveFestival, scheduleForFestival, scheduleKey,
 } from '../herd-search-vite/src/festivals/calendar.ts';
 import {
-    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, closeUpNearest, mapImage, mapStyleFor, tentPinFor, withTentPin,
+    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, closeUpNearest, mapImage, mapStyleFor, pointOnPicture, tentPinFor, withTentPin,
 } from '../herd-search-vite/src/festivals/festivals.ts';
 import { fitView, moveView } from '../herd-search-vite/src/utils/mapView.ts';
 import { isPointInPolygon } from '../herd-search-vite/src/utils/mapGeometry.ts';
@@ -159,14 +160,32 @@ test('zones: Firestore ones replace the built-in ones, per festival', () => {
     assert.deepEqual(areasForFestival([...saved, { id: 'b', name: 'Roots', polygon: [], festivalId: KC }], KC).map((a) => a.name), ['Roots']);
 });
 
-test('map pictures: Beat-Herder is unchanged and Kendal Calling has every style', () => {
+test('Glamping splits into Glamping and Caravans, on and off the picture', () => {
+    const areas = areasForFestival([{ id: 'g', name: 'Glamping', polygon: [] }], BH);
+    const at = (x, y) => areas.find((a) => isPointInPolygon({ x, y }, a.polygon))?.name;
+    assert.deepEqual([at(0.07, 0.3), at(-0.2, 0.3), at(-0.2, -0.1)], ['Glamping', 'Glamping', 'Glamping']);
+    assert.deepEqual([at(0.25, 0.15), at(0.2, -0.1), at(0.42, 0.1)], ['Caravans', 'Caravans', 'Caravans']);
+    assert.equal(at(0.5, 0.5), undefined);
+    for (const [x, y] of [[-0.2, 0.3], [-0.2, -0.1], [0.2, -0.1], [-0.02, -0.12], [0.3, -0.2]]) {
+        const area = areas.find((a) => isPointInPolygon({ x, y }, a.polygon)), pin = pointOnPicture({ x, y }, area.polygon);
+        assert.ok(pin.x >= 0 && pin.x <= 1 && pin.y >= 0 && pin.y <= 1);
+        assert.equal(at(pin.x, pin.y), area.name);
+    }
+    const own = [{ id: 'g', name: 'Glamping', polygon: [] }, { id: 'c', name: 'Caravans', polygon: [] }];
+    assert.equal(areasForFestival(own, BH).length, 2);
+});
+
+test('map pictures: every style has one with names and one without', () => {
     assert.equal(mapStyleFor(undefined, 12), 'light');
     assert.equal(mapStyleFor('dynamic', 20), 'dark');
     assert.equal(mapStyleFor('cartoon', 5), 'dark');
     assert.equal(mapStyleFor('cartoon_light', 23), 'light');
-    assert.equal(mapImage(FESTIVALS[BH], 'light', false), '/map-compressed/Beatherder Map 2.png');
+    assert.equal(mapImage(FESTIVALS[BH], 'light', false), '/map-compressed/Beat-Herder Map.webp');
     assert.equal(mapImage(FESTIVALS[BH], 'satellite', true), '/Beatherder Aerial.webp');
-    assert.equal(mapImage(FESTIVALS[BH], 'noIcons', true), '/map-compressed/Beatherder Map No Icons.png');
+    assert.equal(mapImage(FESTIVALS[BH], 'dark', true, false), '/map-compressed/Beat-Herder Map Dark No Labels.webp');
+    for (const f of Object.values(FESTIVALS)) for (const style of ['light', 'dark', 'satellite']) for (const url of [mapImage(f, style, true), mapImage(f, style, false), mapImage(f, style, true, false)]) {
+        assert.ok(existsSync(new URL(`../herd-search-vite/public${url}`, import.meta.url)), url);
+    }
     assert.equal(mapImage(FESTIVALS[KC], 'dark', false), '/map-compressed/Kendal Calling Map Dark.webp');
 });
 

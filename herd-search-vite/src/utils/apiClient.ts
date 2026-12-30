@@ -20,13 +20,16 @@ export async function apiPost<T = Record<string, unknown>>(
         throw new Error('You must be signed in to perform this action.');
     }
 
-    const token = await user.getIdToken();
+    return post<T>(path, body, { Authorization: `Bearer ${await user.getIdToken()}` });
+}
+
+/** For a child's phone, which has no account until its parent has said yes. */
+export const publicPost = <T>(path: string, body: Record<string, unknown>): Promise<T> => post<T>(path, body);
+
+async function post<T>(path: string, body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<T> {
     const res = await fetch(apiUrl(path), {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body),
     });
 

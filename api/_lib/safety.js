@@ -33,6 +33,7 @@ export async function blockUser(db, FieldValue, uid, targetUid) {
         if (!meSnap.exists || !targetSnap.exists) throw httpError(404, 'That person no longer has an account');
         const me = meSnap.data();
         const target = targetSnap.data();
+        if (target.isChild) throw httpError(409, "A child's account cannot be blocked. Their parent can remove it.");
 
         const pending = await Promise.all(REQUEST_COLLECTIONS.flatMap((name) => [[uid, targetUid], [targetUid, uid]].map(
             ([from, to]) => tx.get(db.collection(name).where('from', '==', from).where('to', '==', to))

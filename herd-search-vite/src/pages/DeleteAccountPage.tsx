@@ -79,7 +79,7 @@ export default function DeleteAccountPage() {
           </h1>
 
           <p style={{ color: 'var(--text-muted)', marginTop: 0, marginBottom: '1.25rem' }}>
-            Deleting your account permanently removes your profile, location history, schedule, friendships, and squad memberships. This action cannot be undone.
+            Deleting your account permanently removes your profile, location history, schedule, friendships, tent pin, squad memberships and any child accounts you added. This action cannot be undone.
           </p>
 
           {currentUser && (

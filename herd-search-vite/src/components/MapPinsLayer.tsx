@@ -68,7 +68,7 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
                     }}
                 >
                     <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#fff', lineHeight: 1.3 }}>
-                        ⛺ Tap anywhere on the map to drop your private Tent Pin
+                        ⛺ Tap anywhere on the map to drop your Tent Pin
                     </span>
                     <button
                         type="button"
@@ -94,10 +94,10 @@ const MapPinsLayer: React.FC<MapPinsLayerProps> = ({
 };
 
 /** Goes inside the map layer, so it moves with the map. */
-export const TentPinMarker = ({ tentPin, onClick }: { tentPin: TentPin; onClick: () => void }) => (
+export const TentPinMarker = ({ tentPin, onClick, label }: { tentPin: TentPin; onClick: () => void; /** A friend's tent. Mine has none. */ label?: string }) => (
     <button
         type="button"
-        aria-label="My Tent Pin"
+        aria-label={label ? `${label}. Tap to hide` : 'My Tent Pin'}
         onClick={(e) => {
             e.stopPropagation();
             onClick();
@@ -122,7 +122,7 @@ export const TentPinMarker = ({ tentPin, onClick }: { tentPin: TentPin; onClick:
                 width: '32px',
                 height: '32px',
                 borderRadius: '50%',
-                background: 'rgba(255, 183, 77, 0.95)',
+                background: label ? 'rgba(3, 218, 198, 0.95)' : 'rgba(255, 183, 77, 0.95)',
                 border: '2px solid #fff',
                 boxShadow: '0 2px 10px rgba(0,0,0,0.65)',
                 display: 'flex',
@@ -137,7 +137,7 @@ export const TentPinMarker = ({ tentPin, onClick }: { tentPin: TentPin; onClick:
             style={{
                 marginTop: '3px',
                 background: 'rgba(0,0,0,0.82)',
-                color: '#ffb74d',
+                color: label ? '#03dac6' : '#ffb74d',
                 fontSize: '0.68rem',
                 fontWeight: 700,
                 padding: '2px 6px',
@@ -145,7 +145,7 @@ export const TentPinMarker = ({ tentPin, onClick }: { tentPin: TentPin; onClick:
                 whiteSpace: 'nowrap',
             }}
         >
-            My Tent
+            {label ?? 'My Tent'}
         </span>
     </button>
 );

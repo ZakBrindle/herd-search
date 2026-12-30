@@ -17,6 +17,38 @@ service cloud.firestore {
       );
     }
 
+    // A child's sign-in. It can show where they are, see their own squad and vote, and nothing else.
+    function isChild() {
+      return request.auth != null && request.auth.token.get('child', false) == true;
+    }
+
+    function isGrownUp() {
+      return request.auth != null && !isChild();
+    }
+
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // A child's location is only shared while their parent has a plan
+    function parentHasPlan(parentUid) {
+      let parent = get(/databases/$(database)/documents/users/$(parentUid)).data;
+      return parent.get('isDev', false) == true ||
+        (parent.get('subscriptionExpiry', null) is number && parent.subscriptionExpiry > request.time.toMillis());
+    }
+
+    // A child may answer a vote that is still open, for themselves. Starting, ending and moving things are for grown-ups.
+    function isChildsOwnVote() {
+      let before = resource.data.get('activeVote', null);
+      let after = request.resource.data.get('activeVote', null);
+      return changed().hasOnly(['activeVote']) &&
+        before != null && after != null &&
+        !('completedAt' in before) &&
+        after.diff(before).affectedKeys().hasOnly(['votes']) &&
+        after.votes.diff(before.votes).affectedKeys().hasOnly([request.auth.uid]) &&
+        after.votes[request.auth.uid] in ['yes', 'no'];
+    }
+
     // Only the recipient may answer a request, and only by changing its status. Letting either side edit
     // 'from' or 'to' would allow someone to forge a request from a person who never sent one.
     function canAnswerRequest() {
@@ -59,8 +91,9 @@ service cloud.firestore {
       );
 
       // Users can ONLY create their own doc with safe free-tier defaults (prevents signup self-elevation)
-      allow create: if request.auth != null &&
+      allow create: if isGrownUp() &&
         request.auth.uid == userId &&
+        !request.resource.data.keys().hasAny(['isChild', 'parentUid']) &&
         // Friends and squad membership decide whose location you can read, so nobody may start with either
         request.resource.data.get('friends', []).size() == 0 &&
         request.resource.data.get('squadId', null) == null &&
@@ -76,6 +109,16 @@ service cloud.firestore {
       // Strictly lock down all billing, entitlement, privilege, and social-graph fields to Server/Admin SDK
       allow update: if request.auth != null && (
         (
+          isChild() &&
+          request.auth.uid == userId &&
+          changed().hasOnly([
+            'location', 'currentArea', 'lastKnownArea', 'lastUpdate', 'staleNotificationSent',
+            'fcmToken', 'fcmTokens', 'notificationPrefs', 'mapPreference', 'festivalPreference', 'mapNoIcons'
+          ]) &&
+          (!changed().hasAny(['location', 'currentArea', 'lastUpdate']) || parentHasPlan(resource.data.parentUid))
+        ) ||
+        (
+          isGrownUp() &&
           request.auth.uid == userId &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'location', 'currentArea', 'lastKnownArea', 'useGps', 'lastUpdate',
@@ -87,7 +130,7 @@ service cloud.firestore {
             'mapPreference', 'festivalPreference', 'hasRated', 'avatarColor', 'avatarEffects',
             'useHighQualityImages', 'avatarHaloSkin', 'avatarPartyhatSkin', 'avatarTrafficconeSkin',
             'mapNoIcons', 'markerSize', 'markerFadeHours', 'staleNotificationSent',
-            'tentPin', 'displayName', 'photoURL'
+            'tentPin', 'tentShared', 'displayName', 'photoURL'
           ]) &&
           // If user updates squadId/squadOwnerId themselves, it may ONLY link a brand-new solo squad they own
           (
@@ -105,8 +148,25 @@ service cloud.firestore {
       // --- Wrapped / Daily Stats ---
       match /dailyStats/{dateStr} {
         allow read: if request.auth != null && (request.auth.uid == userId || isAdmin());
-        allow write: if request.auth != null && request.auth.uid == userId;
+        allow write: if isGrownUp() && request.auth.uid == userId;
       }
+    }
+
+    // --- Tent pins. Kept out of the user document, which friends can read, so an unshared tent stays private ---
+    match /tentPins/{userId} {
+      function isFriendOrSquad() {
+        let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+        return userId in me.get('friends', []) ||
+          (me.get('squadId', null) != null && me.squadId == get(/databases/$(database)/documents/users/$(userId)).data.get('squadId', null));
+      }
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        (resource != null && resource.data.get('shared', false) == true && isFriendOrSquad())
+      );
+      allow create, update: if isGrownUp() && request.auth.uid == userId &&
+        request.resource.data.keys().hasOnly(['tentPin', 'shared']) &&
+        request.resource.data.get('shared', false) is bool;
+      allow delete: if isGrownUp() && request.auth.uid == userId;
     }
 
     // --- Purchases Collection Rules (SERVER-WRITE ONLY: prevents receipt forgery & payment bypass) ---
@@ -150,7 +210,7 @@ service cloud.firestore {
         )
       );
 
-      allow create: if request.auth != null &&
+      allow create: if isGrownUp() &&
         request.auth.uid == request.resource.data.ownerId &&
         request.resource.data.members.size() == 1 &&
         request.resource.data.members[0] == request.auth.uid;
@@ -165,7 +225,7 @@ service cloud.firestore {
         // Squad members can vote (update activeVote) or update meetupPin
         (
           request.auth.uid in resource.data.members &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeVote', 'meetupPin'])
+          (isChild() ? isChildsOwnVote() : changed().hasOnly(['activeVote', 'meetupPin']))
         )
       );
 
@@ -176,17 +236,17 @@ service cloud.firestore {
 
       // --- Squad Chat Messages ---
       match /messages/{messageId} {
-        allow read: if request.auth != null && (
+        allow read: if isGrownUp() && (
           request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members ||
           isAdmin()
         );
-        allow create: if request.auth != null &&
+        allow create: if isGrownUp() &&
           request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members &&
           request.resource.data.senderId == request.auth.uid &&
           request.resource.data.content is string &&
           request.resource.data.content.size() <= 1000;
         // Members can only add/remove THEIR OWN reaction key on a message
-        allow update: if request.auth != null &&
+        allow update: if isGrownUp() &&
           request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']);
       }
@@ -204,7 +264,7 @@ service cloud.firestore {
         resource.data.to == request.auth.uid ||
         isAdmin()
       );
-      allow create: if request.auth != null &&
+      allow create: if isGrownUp() &&
         request.resource.data.from == request.auth.uid &&
         request.resource.data.to != request.auth.uid &&
         notBlocked(request.auth.uid, request.resource.data.to) &&
@@ -233,7 +293,7 @@ service cloud.firestore {
         resource.data.from == request.auth.uid ||
         isAdmin()
       );
-      allow create: if request.auth != null &&
+      allow create: if isGrownUp() &&
         request.resource.data.from == request.auth.uid &&
         request.resource.data.to != request.auth.uid &&
         notBlocked(request.auth.uid, request.resource.data.to);
@@ -245,15 +305,21 @@ service cloud.firestore {
     match /public/user_profiles/users/{userId} {
       allow get: if request.auth != null;
       allow list: if isAdmin();
-      allow write: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      allow write: if isGrownUp() && (request.auth.uid == userId || isAdmin());
     }
 
     // --- Support Tickets ---
     match /support_tickets/{ticketId} {
       allow read: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow create: if isGrownUp() && request.resource.data.userId == request.auth.uid;
       allow update: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
       allow delete: if isAdmin();
+    }
+
+    // --- Codes that add a child's phone (SERVER-WRITE ONLY). The parent watches theirs to see it being used ---
+    match /childInvites/{inviteId} {
+      allow read: if isGrownUp() && resource.data.parentUid == request.auth.uid;
+      allow write: if false;
     }
 
     // --- Blocks (SERVER-WRITE ONLY). The blocked person is never told ---
@@ -271,7 +337,7 @@ service cloud.firestore {
     // --- Feedback Collection Rules ---
     match /feedback/{feedbackId} {
       allow read: if isAdmin();
-      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow create: if isGrownUp() && request.resource.data.uid == request.auth.uid;
     }
 
     // --- Squad Join Requests Collection Rules ---
@@ -281,7 +347,7 @@ service cloud.firestore {
         resource.data.from == request.auth.uid ||
         isAdmin()
       );
-      allow create: if request.auth != null &&
+      allow create: if isGrownUp() &&
         request.resource.data.from == request.auth.uid &&
         request.resource.data.to != request.auth.uid &&
         notBlocked(request.auth.uid, request.resource.data.to);

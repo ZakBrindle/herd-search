@@ -1,0 +1,15 @@
+{
+  "id": "/kids",
+  "short_name": "Herd Kids",
+  "name": "Herd Search Kids",
+  "description": "See your squad on the festival map, and let them see you.",
+  "icons": [
+    { "src": "/logo-kids.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "/kids-touch-icon.png", "type": "image/png", "sizes": "180x180", "purpose": "any maskable" }
+  ],
+  "start_url": "/kids",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#121212",
+  "background_color": "#121212"
+}

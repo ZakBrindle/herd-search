@@ -114,3 +114,65 @@ test('reports are for admins only', async () => {
     await assertFails(addDoc(collection(as('ann'), 'reports'), { reporterUid: 'ann' }));
     await assertSucceeds(getDoc(doc(as('bUNLX0K2L7b4pROkz4LR2JUXsjn2'), 'reports/r1')));
 });
+
+test('a tent is private until its owner shares it, and then only friends and squad see it', async () => {
+    const tent = (uid) => doc(as(uid), 'tentPins/ann');
+    await assertSucceeds(getDoc(tent('ann')));
+    await assertFails(getDoc(tent('bob')));
+    await assertSucceeds(setDoc(tent('ann'), { tentPin: { x: 0.1, y: 0.1, updatedAt: 1 }, shared: false }));
+    await assertFails(getDoc(tent('bob')));
+    await assertSucceeds(setDoc(tent('ann'), { shared: true }, { merge: true }));
+    await assertSucceeds(updateDoc(doc(as('ann'), 'users/ann'), { tentShared: true }));
+    await assertSucceeds(getDoc(tent('bob')));
+    await assertFails(getDoc(tent('mallory')));
+    await assertFails(setDoc(tent('bob'), { shared: false }, { merge: true }));
+    await assertFails(setDoc(tent('ann'), { shared: 'yes' }, { merge: true }));
+});
+
+test('a child account can be seen, follow its squad and vote, and nothing else', async () => {
+    const kid = 'child_1', kidDb = as(kid, { child: true, email: undefined, email_verified: undefined });
+    const seed = (change) => env.withSecurityRulesDisabled((ctx) => change(ctx.firestore()));
+    await seed(async (db) => {
+        await setDoc(doc(db, `users/${kid}`), { uid: kid, displayName: 'Daisy', isChild: true, parentUid: 'ann', squadId: 'sa', squadOwnerId: 'ann', friends: [], tier: 'free' });
+        await updateDoc(doc(db, 'users/ann'), { subscriptionExpiry: Date.now() + 1e8 });
+        await setDoc(doc(db, 'squads/sa'), { ownerId: 'ann', members: ['ann', kid], activeVote: { id: 'v', targetAreaName: 'Main Stage', createdAt: 1, votes: { ann: 'yes' } } });
+        await setDoc(doc(db, 'squads/sa/messages/m'), { senderId: 'ann', content: 'hi' });
+        await setDoc(doc(db, 'childInvites/i'), { parentUid: 'ann', code: 'ABCDEFGH' });
+    });
+    const me = doc(kidDb, `users/${kid}`), squad = doc(kidDb, 'squads/sa');
+
+    await assertSucceeds(getDoc(doc(kidDb, 'users/ann')));
+    await assertFails(getDoc(doc(kidDb, 'users/bob')));
+    await assertSucceeds(getDoc(doc(as('ann'), `users/${kid}`)));
+    await assertFails(getDoc(doc(as('mallory'), `users/${kid}`)));
+
+    await assertSucceeds(updateDoc(me, { location: { x: 0.5, y: 0.5 }, currentArea: 'Main Stage', lastKnownArea: 'Main Stage', lastUpdate: 2, staleNotificationSent: false }));
+    await assertSucceeds(updateDoc(me, { mapNoIcons: true, notificationPrefs: { enabled: false } }));
+    for (const change of [{ displayName: 'x' }, { squadId: 'sm' }, { parentUid: 'mallory' }, { isChild: false }, { ghostMode: true }, { useGps: false }, { schedule: {} }, { tier: 'festival' }, { comeBack: null }]) {
+        await assertFails(updateDoc(me, change));
+    }
+    await assertFails(deleteDoc(me));
+
+    await assertSucceeds(updateDoc(squad, { [`activeVote.votes.${kid}`]: 'yes' }));
+    await assertSucceeds(updateDoc(squad, { [`activeVote.votes.${kid}`]: 'no' }));
+    for (const change of [{ 'activeVote.votes.ann': 'no' }, { [`activeVote.votes.${kid}`]: 'maybe' }, { 'activeVote.completedAt': 5 }, { activeVote: null }, { activeVote: { id: 'mine', votes: { [kid]: 'yes' } } }, { meetupPin: { x: 1 } }, { members: [kid] }]) {
+        await assertFails(updateDoc(squad, change));
+    }
+    await assertSucceeds(updateDoc(doc(as('ann'), 'squads/sa'), { activeVote: { id: 'v2', votes: {}, completedAt: 5 } }));
+    await assertFails(updateDoc(squad, { [`activeVote.votes.${kid}`]: 'yes' }));
+
+    await assertFails(getDoc(doc(kidDb, 'squads/sa/messages/m')));
+    await assertFails(addDoc(collection(kidDb, 'squads/sa/messages'), { senderId: kid, content: 'hello' }));
+    await assertFails(addDoc(collection(kidDb, 'friendRequests'), { from: kid, to: 'ann', status: 'pending' }));
+    await assertFails(addDoc(collection(kidDb, 'squads'), { ownerId: kid, members: [kid], pendingMembers: [], createdAt: 1 }));
+    await assertFails(setDoc(doc(kidDb, `public/user_profiles/users/${kid}`), { uid: kid, displayName: 'Daisy' }));
+    await assertFails(getDoc(doc(kidDb, 'childInvites/i')));
+    await assertSucceeds(getDoc(doc(as('ann'), 'childInvites/i')));
+    await assertFails(getDoc(doc(as('mallory'), 'childInvites/i')));
+    await assertFails(updateDoc(doc(as('ann'), 'childInvites/i'), { status: 'accepted' }));
+    await assertFails(setDoc(doc(as('new'), 'users/new'), { ...freshUser('new'), isChild: true, parentUid: 'ann' }));
+
+    await seed((db) => updateDoc(doc(db, 'users/ann'), { subscriptionExpiry: 1 }));
+    await assertFails(updateDoc(me, { location: { x: 0.6, y: 0.5 }, currentArea: 'Town', lastUpdate: 3 }));
+    await assertSucceeds(updateDoc(me, { mapNoIcons: false }));
+});

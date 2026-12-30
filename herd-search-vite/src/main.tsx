@@ -10,6 +10,7 @@ import DeleteAccountPage from './pages/DeleteAccountPage';
 import InstallInstructionsPage from './pages/InstallInstructionsPage';
 import UpgradePage from './pages/UpgradePage';
 import { AuthProvider } from './contexts/AuthContext';
+import { ChildrenStayInKids } from './kids/ChildrenStayInKids';
 import { RequireAuth, RequireAdmin } from './components/RequireAuth';
 import { AppErrorBoundary, PageLoader } from './components/AppErrorBoundary';
 import ScrollToTop from './components/ScrollToTop';
@@ -18,6 +19,7 @@ import ScrollToTop from './components/ScrollToTop';
 const AdminSupportPage = lazy(() => import('./pages/AdminSupportPage'));
 const AllUsersPage = lazy(() => import('./pages/AllUsersPage'));
 const FeedbackPage = lazy(() => import('./pages/FeedbackPage'));
+const KidsPage = lazy(() => import('./kids/KidsPage'));
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -26,8 +28,10 @@ createRoot(document.getElementById('root')!).render(
         <ScrollToTop />
         <AuthProvider>
           <Suspense fallback={<PageLoader />}>
+            <ChildrenStayInKids>
             <Routes>
               <Route path="/" element={<App />} />
+              <Route path="/kids" element={<KidsPage />} />
               <Route path="/terms" element={<TermsOfService />} />
               <Route path="/privacypolicy" element={<PrivacyPolicy />} />
               <Route path="/deleteaccount" element={<DeleteAccountPage />} />
@@ -39,6 +43,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/feedback" element={<RequireAdmin><FeedbackPage /></RequireAdmin>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </ChildrenStayInKids>
           </Suspense>
         </AuthProvider>
       </BrowserRouter>

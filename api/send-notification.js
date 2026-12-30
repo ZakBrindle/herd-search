@@ -13,6 +13,9 @@ const TYPE_TO_PREF_KEY = {
     schedule_reminder: 'scheduleReminders',
 };
 
+/** All a child account is ever sent. Chat and friend requests are not for them. */
+const CHILD_TYPES = new Set(['come_back', 'squad_vote', 'vote_started', 'vote_ended', 'schedule_reminder']);
+
 const INVALID_TOKEN_CODES = new Set([
     'messaging/registration-token-not-registered',
     'messaging/invalid-registration-token',
@@ -45,6 +48,7 @@ function extractUserTokens(userData) {
 }
 
 function isNotificationAllowed(userData, type) {
+    if (userData?.isChild && !CHILD_TYPES.has(type)) return false;
     const prefs = userData?.notificationPrefs;
     if (!prefs || typeof prefs !== 'object') return true;
     if (prefs.enabled === false) return false;
@@ -188,8 +192,10 @@ export default async (req, res) => {
         return res.status(err.statusCode || 401).json({ error: err.message });
     }
 
-    const { type = 'general', squadId, recipientUids, data } = req.body || {};
+    const { type: askedType, squadId, recipientUids, data } = req.body || {};
     let { title, body } = req.body || {};
+    // Only the server says when a parent wants their child back, so nobody else can make a child go somewhere
+    const type = !askedType || askedType === 'come_back' ? 'general' : askedType;
 
     if (!title || !body || typeof title !== 'string' || typeof body !== 'string') {
         return res.status(400).json({ error: 'Missing title or body' });
@@ -204,6 +210,8 @@ export default async (req, res) => {
         if (type === 'test') {
             // Allow an authenticated user to send a real end-to-end test push to their own registered device(s)
             targetUids = [authUser.uid];
+            // The Android app asks for time to go to the home screen, because open apps get no tray alert
+            if (req.body.wait === true) await new Promise((done) => setTimeout(done, 7000));
         } else if (squadId && typeof squadId === 'string') {
             const squadSnap = await db.collection('squads').doc(squadId).get();
             if (!squadSnap.exists) {

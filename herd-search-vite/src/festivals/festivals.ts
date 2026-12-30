@@ -4,7 +4,7 @@ import {
     type FestivalDay, type FestivalId,
 } from './calendar.ts';
 import { KENDAL_CALLING_BOUNDS, KENDAL_CALLING_STRETCH, KENDAL_CALLING_ZONES } from './kendalCallingZones.ts';
-import { distanceOutsideBoundsMeters, type MapGeoBounds } from '../utils/mapGeometry.ts';
+import { distanceOutsideBoundsMeters, isPointInPolygon, type MapGeoBounds } from '../utils/mapGeometry.ts';
 
 type MapPoint = { x: number; y: number };
 type Stops = number[][];
@@ -19,14 +19,16 @@ export interface Festival {
     id: FestivalId;
     name: string;
     /** File names in public/ (full size) and public/map-compressed/. */
-    maps: { light: string; dark: string; satellite: string; noIcons: string };
+    maps: Record<MapStyle, string>;
+    /** The same pictures without names on them. Only in public/map-compressed/. */
+    mapsNoLabels: Record<MapStyle, string>;
     /** Close-ups to step through, left to right, for a site too big to read in one picture. Empty: always show all of it. */
     closeUps: MapView[];
     /** The close-up to open on when we do not know where the person is. */
     startCloseUp: number;
     waterOverlay: string | null;
     medOverlay: string | null;
-    /** The admin's loose icon layers were drawn for the Beat-Herder map only. */
+    /** The admin's loose icon layers were drawn for the first Beat-Herder map. The redrawn one has its stages painted in. */
     hasIconLayers: boolean;
     /** Firestore document in config/ with the GPS corners. */
     calibrationDoc: string;
@@ -48,12 +50,13 @@ export const FESTIVALS: Record<FestivalId, Festival> = {
     'beat-herder': {
         id: 'beat-herder',
         name: 'Beat-Herder',
-        maps: { light: 'Beatherder Map 2.png', dark: 'Beatherder Map Dark.png', satellite: 'Beatherder Aerial.webp', noIcons: 'Beatherder Map No Icons.png' },
+        maps: { light: 'Beat-Herder Map.webp', dark: 'Beat-Herder Map Dark.webp', satellite: 'Beatherder Aerial.webp' },
+        mapsNoLabels: { light: 'Beat-Herder Map No Labels.webp', dark: 'Beat-Herder Map Dark No Labels.webp', satellite: 'Beatherder Aerial No Labels.webp' },
         closeUps: [],
         startCloseUp: 0,
         waterOverlay: 'BH water map overlap.png',
         medOverlay: 'BH med tent map overlay.png',
-        hasIconLayers: true,
+        hasIconLayers: false,
         calibrationDoc: 'map',
         defaultBounds: null,
         stretch: null,
@@ -72,7 +75,8 @@ export const FESTIVALS: Record<FestivalId, Festival> = {
     'kendal-calling': {
         id: 'kendal-calling',
         name: 'Kendal Calling',
-        maps: { light: 'Kendal Calling Map.webp', dark: 'Kendal Calling Map Dark.webp', satellite: 'Kendal Calling Map Aerial.webp', noIcons: 'Kendal Calling Map No Icons.webp' },
+        maps: { light: 'Kendal Calling Map.webp', dark: 'Kendal Calling Map Dark.webp', satellite: 'Kendal Calling Map Aerial.webp' },
+        mapsNoLabels: { light: 'Kendal Calling Map No Icons.webp', dark: 'Kendal Calling Map Dark No Labels.webp', satellite: 'Kendal Calling Map Aerial No Labels.webp' },
         closeUps: [
             { name: 'West camps', x: 0, y: 0, size: 0.46 },
             { name: 'Arena west', x: 0.19, y: 0.31, size: 0.48 },
@@ -102,7 +106,7 @@ export const FESTIVALS: Record<FestivalId, Festival> = {
     },
 };
 
-export type MapStyle = 'light' | 'dark' | 'satellite' | 'noIcons';
+export type MapStyle = 'light' | 'dark' | 'satellite';
 
 /** Map style for a saved preference. "dynamic" and the older "cartoon" follow the clock: dark from 8pm to 6am. */
 export const mapStyleFor = (preference: string | undefined, hour: number): MapStyle => {
@@ -111,9 +115,8 @@ export const mapStyleFor = (preference: string | undefined, hour: number): MapSt
     return preference === 'satellite' ? 'satellite' : 'light';
 };
 
-/** The icon-free map only ever shipped in the compressed folder for Beat-Herder, so it is always read from there. */
-export const mapImage = (festival: Festival, style: MapStyle, highQuality: boolean): string =>
-    `${highQuality && style !== 'noIcons' ? '' : '/map-compressed'}/${festival.maps[style]}`;
+export const mapImage = (festival: Festival, style: MapStyle, highQuality: boolean, labels = true): string =>
+    labels ? `${highQuality ? '' : '/map-compressed'}/${festival.maps[style]}` : `/map-compressed/${festival.mapsNoLabels[style]}`;
 
 export const overlayImage = (file: string, highQuality: boolean): string => `${highQuality ? '' : '/map-compressed'}/${file}`;
 
@@ -134,9 +137,32 @@ export const closeUpNearest = (view: MapView, closeUps: MapView[], sideways = fa
     return apart.indexOf(Math.min(...apart));
 };
 
+const zone = (text: string): MapPoint[] => text.split(' ').map((p) => { const [x, y] = p.split(',').map(Number); return { x, y }; });
+/**
+ * Beat-Herder's Glamping zone, split in two. Most of both fields lies past the top left of the picture, so these run off it.
+ * The line between them goes from the gap in the wall to just inside the top left corner, and on in the same direction.
+ */
+const GLAMPING = zone('0.246,0.381 0.018,0 -0.132,-0.25 -0.4,-0.25 -0.4,0.86 0,0.58');
+const CARAVANS = zone('0.246,0.381 0.018,0 -0.132,-0.25 0.34,-0.25 0.437,0 0.522,0.109 0.4,0.205 0.318,0.28');
+/** Used until the areas collection has a Caravans zone of its own. */
+const splitGlamping = (areas: FestivalArea[]): FestivalArea[] => areas.some((a) => a.name === 'Caravans') ? areas : areas.flatMap((a) =>
+    a.name === 'Glamping' ? [{ ...a, polygon: GLAMPING }, { ...a, id: `${a.id}-caravans`, name: 'Caravans', polygon: CARAVANS }] : [a]);
+
+/** Where to draw someone whose zone runs off the picture: the nearest spot that is on it and still in their zone. */
+export const pointOnPicture = (p: MapPoint, polygon: MapPoint[]): MapPoint => {
+    if (p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) return p;
+    const x = Math.max(0.04, Math.min(0.96, p.x)), y = Math.max(0.04, Math.min(0.96, p.y));
+    for (let step = 0; step <= 0.3; step += 0.02) {
+        const spot = [{ x: x + step, y }, { x: x - step, y }, { x, y: y + step }, { x, y: y - step }].find((s) => s.x >= 0 && s.y >= 0 && isPointInPolygon(s, polygon));
+        if (spot) return spot;
+    }
+    return { x, y };
+};
+
 /** Zones for one festival: its Firestore zones if there are any, otherwise the ones shipped with the app. */
 export const areasForFestival = (allAreas: { id: string; name: string; polygon: MapPoint[]; festivalId?: unknown }[], festivalId: FestivalId): FestivalArea[] => {
     const saved = allAreas.filter((a) => festivalIdOf(a) === festivalId).map((a) => ({ ...a, festivalId }));
+    if (festivalId === 'beat-herder') return splitGlamping(saved);
     return saved.length > 0 ? saved : FESTIVALS[festivalId].builtInAreas;
 };
 
