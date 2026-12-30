@@ -1,4 +1,4 @@
-import { isNativeApp } from '../utils/platform';
+import { SUPPORT_EMAIL, isNativeApp } from '../utils/platform';
 
 import { useNavigate } from 'react-router-dom';
 import { FaMap, FaUserFriends, FaGhost, FaMapMarkerAlt, FaChevronLeft, FaCloudDownloadAlt, FaClock, FaUser } from 'react-icons/fa';
@@ -95,6 +95,11 @@ export default function AboutPage() {
                         </p>
                     </div>
                 </div>
+
+                <p style={{ marginTop: '2rem', textAlign: 'center' }}>
+                    Need help? Email{' '}
+                    <a href={`mailto:${SUPPORT_EMAIL}`} style={{ color: 'var(--secondary)' }}>{SUPPORT_EMAIL}</a>
+                </p>
 
                 <div style={{ marginTop: '3rem', textAlign: 'center', color: '#666', fontSize: '0.8rem' }}>
                     <p>Herd Search &copy; 2026</p>
