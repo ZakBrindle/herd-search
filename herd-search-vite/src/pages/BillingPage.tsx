@@ -256,7 +256,7 @@ const BillingPage: React.FC<BillingPageProps> = ({ onClose, isDev }) => {
     if (selectedUserForAction) {
         if (actionType === 'menu') {
             return (
-                <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+                <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
                     {/* Header */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '2rem' }}>
                         <button onClick={() => setSelectedUserForAction(null)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: 'white', padding: '10px', borderRadius: '50%', cursor: 'pointer' }}>
@@ -335,7 +335,7 @@ const BillingPage: React.FC<BillingPageProps> = ({ onClose, isDev }) => {
         if (actionType === 'history') {
             const userHistory = purchases.filter(p => p.userId === selectedUserForAction.uid);
             return (
-                <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+                <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
                     {/* Header */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '2rem' }}>
                         <button onClick={() => setActionType('menu')} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: 'white', padding: '10px', borderRadius: '50%', cursor: 'pointer' }}>
@@ -410,7 +410,7 @@ const BillingPage: React.FC<BillingPageProps> = ({ onClose, isDev }) => {
 
         if (actionType === 'override') {
             return (
-                <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+                <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
                     {/* Header */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '2rem' }}>
                         <button onClick={() => setActionType('menu')} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: 'white', padding: '10px', borderRadius: '50%', cursor: 'pointer' }}>
@@ -555,7 +555,7 @@ const BillingPage: React.FC<BillingPageProps> = ({ onClose, isDev }) => {
 
     if (viewMode === 'users') {
         return (
-            <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+            <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
                 {/* Header */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
@@ -806,7 +806,7 @@ const BillingPage: React.FC<BillingPageProps> = ({ onClose, isDev }) => {
     }
 
     return (
-        <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+        <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
             <style>
                 {`
                 @keyframes spin {

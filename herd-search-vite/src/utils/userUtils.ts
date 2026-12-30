@@ -29,17 +29,15 @@ function getColorForName(name: string): string {
     return AVATAR_PALETTE[Math.abs(hash) % AVATAR_PALETTE.length];
 }
 
-/**
- * Returns a resilient avatar URL with an offline-safe local SVG fallback
- * (avoids sending user display names to external third-party avatar services).
- */
-export const getAvatarUrl = (photoURL: string | null | undefined, displayName?: string): string => {
-    if (photoURL && (photoURL.startsWith('http://') || photoURL.startsWith('https://') || photoURL.startsWith('data:') || photoURL.startsWith('/'))) {
-        return photoURL;
-    }
-    const safeName = displayName || 'User';
-    const initials = getInitials(safeName);
-    const bg = getColorForName(safeName);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect width="128" height="128" fill="${bg}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="48" font-weight="700">${initials}</text></svg>`;
+export const isPhotoUrl = (url: string | null | undefined): url is string => Boolean(url && /^(https?:\/\/|data:|\/)/.test(url));
+
+/** The Herd Search sheep, coloured by name and with the person's initials on its face. Made here, so it works offline. */
+export const defaultAvatar = (displayName?: string): string => {
+    const name = displayName || 'User';
+    const initials = getInitials(name).replace(/[<>&]/g, '');
+    const bg = getColorForName(name);
+    const wool = [[64, 26, 17], [40, 31, 16], [88, 31, 16], [23, 50, 16], [105, 50, 16], [20, 76, 16], [108, 76, 16], [33, 98, 16], [95, 98, 16], [52, 108, 15], [76, 108, 15]]
+        .map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect width="128" height="128" fill="${bg}"/><g fill="#fff">${wool}<circle cx="64" cy="66" r="42"/></g><g fill="#1f1b2e"><ellipse cx="25" cy="62" rx="13" ry="7" transform="rotate(-20 25 62)"/><ellipse cx="103" cy="62" rx="13" ry="7" transform="rotate(20 103 62)"/><ellipse cx="64" cy="70" rx="34" ry="32"/></g><text x="64" y="72" dominant-baseline="middle" text-anchor="middle" fill="#fff" font-family="Inter, system-ui, sans-serif" font-size="34" font-weight="700">${initials}</text></svg>`;
     return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 };

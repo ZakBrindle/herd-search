@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { FaTimes } from 'react-icons/fa';
-import { getAvatarUrl } from '../../utils/userUtils';
+import Avatar from '../Avatar';
 
 interface VoteDetail {
     uid: string;
@@ -75,8 +75,8 @@ const VoteResultsModal: React.FC<VoteResultsModalProps> = ({ content, votes, onC
                             <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: '0.88rem', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                 {yesVoters.map((v) => (
                                     <li key={v.uid} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        <img
-                                            src={getAvatarUrl(v.photoURL, v.displayName)}
+                                        <Avatar
+                                            photoURL={v.photoURL} name={v.displayName}
                                             alt={v.displayName}
                                             style={{ width: '24px', height: '24px', borderRadius: '50%', objectFit: 'cover' }}
                                         />
@@ -98,8 +98,8 @@ const VoteResultsModal: React.FC<VoteResultsModalProps> = ({ content, votes, onC
                             <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: '0.88rem', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                 {noVoters.map((v) => (
                                     <li key={v.uid} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        <img
-                                            src={getAvatarUrl(v.photoURL, v.displayName)}
+                                        <Avatar
+                                            photoURL={v.photoURL} name={v.displayName}
                                             alt={v.displayName}
                                             style={{ width: '24px', height: '24px', borderRadius: '50%', objectFit: 'cover' }}
                                         />

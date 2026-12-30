@@ -11,7 +11,7 @@ export default function PrivacyPolicy() {
         fontFamily: 'Inter, system-ui, sans-serif',
         backgroundColor: 'var(--bg-color)',
         color: 'var(--text-main)',
-        minHeight: '100vh',
+        minHeight: 'calc(100vh - var(--safe-top))',
         boxSizing: 'border-box',
         userSelect: 'text',
       }}

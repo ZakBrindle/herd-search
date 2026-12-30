@@ -11,6 +11,10 @@ interface MapViewControlsProps {
     onChange: (view: MapView) => void;
     /** Positions of everyone drawn on this map, so an arrow can say who is that way. */
     people: { x: number; y: number }[];
+    /** Covers the whole screen, so it has to stay clear of the phone's own bars. */
+    fullscreen?: boolean;
+    /** The map shows from top to bottom, so only left to right tells the close-ups apart. */
+    sideways?: boolean;
 }
 
 const glass = {
@@ -19,8 +23,8 @@ const glass = {
 } as const;
 
 /** Arrows that step through the close-ups of a large site, and a button for the whole of it. */
-export default function MapViewControls({ closeUps, view, startCloseUp, onChange, people }: MapViewControlsProps) {
-    const index = closeUpNearest(view, closeUps);
+export default function MapViewControls({ closeUps, view, startCloseUp, onChange, people, fullscreen, sideways }: MapViewControlsProps) {
+    const index = closeUpNearest(view, closeUps, sideways);
     const whole = index < 0;
     if (closeUps.length === 0 && view.size > 0.99) return null;
     const offView = people.filter((p) => !isInView(p, view));
@@ -64,7 +68,7 @@ export default function MapViewControls({ closeUps, view, startCloseUp, onChange
     return (
         <>
             {closeUps.length > 0 && <div aria-live="polite" style={{
-                ...glass, position: 'absolute', top: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: 44, pointerEvents: 'none',
+                ...glass, position: 'absolute', top: fullscreen ? 'calc(12px + var(--safe-top))' : '12px', left: '50%', transform: 'translateX(-50%)', zIndex: 44, pointerEvents: 'none',
                 borderRadius: '999px', padding: '4px 12px 5px', fontSize: '0.78rem', fontWeight: 700, whiteSpace: 'nowrap', textAlign: 'center',
             }}>
                 {whole ? 'Whole site' : closeUps[index].name}
@@ -81,7 +85,7 @@ export default function MapViewControls({ closeUps, view, startCloseUp, onChange
                 aria-label={zoomIn ? 'Zoom in' : `Show the whole site${nowhereClose ? `, ${nowhereClose} of your squad only shown there` : ''}`}
                 onClick={() => onChange(zoomIn ? closeUps[startCloseUp] : WHOLE_MAP)}
                 style={{
-                    ...glass, position: 'absolute', bottom: '16px', left: '12px', zIndex: 45, minWidth: '44px', height: '44px', padding: '0 13px', borderRadius: '999px',
+                    ...glass, position: 'absolute', bottom: fullscreen ? 'calc(16px + var(--safe-bottom))' : '16px', left: '12px', zIndex: 45, minWidth: '44px', height: '44px', padding: '0 13px', borderRadius: '999px',
                     cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px',
                 }}
             >

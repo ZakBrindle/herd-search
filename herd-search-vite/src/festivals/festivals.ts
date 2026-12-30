@@ -127,10 +127,10 @@ export const closeUpFor = (p: MapPoint, closeUps: MapView[]): number => {
 };
 
 /** Which close-up a view amounts to after free dragging and zooming: the nearest one, or -1 when it shows most of the site. */
-export const closeUpNearest = (view: MapView, closeUps: MapView[]): number => {
+export const closeUpNearest = (view: MapView, closeUps: MapView[], sideways = false): number => {
     const same = closeUps.findIndex((v) => v.x === view.x && v.y === view.y && v.size === view.size);
     if (same >= 0 || view.size > 0.75) return same;
-    const apart = closeUps.map((v) => Math.hypot(v.x + v.size / 2 - view.x - view.size / 2, v.y + v.size / 2 - view.y - view.size / 2));
+    const apart = closeUps.map((v) => Math.hypot(v.x + v.size / 2 - view.x - view.size / 2, sideways ? 0 : v.y + v.size / 2 - view.y - view.size / 2));
     return apart.indexOf(Math.min(...apart));
 };
 

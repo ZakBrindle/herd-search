@@ -178,7 +178,7 @@ const DevSuiteModal: React.FC<DevSuiteModalProps> = (props) => {
             <header
                 style={{
                     padding: '14px 18px',
-                    paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))',
+                    paddingTop: 'calc(14px + var(--safe-top))',
                     background: 'rgba(18, 18, 28, 0.96)',
                     borderBottom: '1px solid rgba(255,255,255,0.08)',
                     display: 'flex',
@@ -286,7 +286,7 @@ const DevSuiteModal: React.FC<DevSuiteModalProps> = (props) => {
                 style={{
                     flex: 1,
                     overflowY: 'auto',
-                    padding: '18px 16px calc(28px + env(safe-area-inset-bottom, 0px))',
+                    padding: '18px 16px calc(28px + var(--safe-bottom))',
                     maxWidth: '680px',
                     width: '100%',
                     margin: '0 auto',

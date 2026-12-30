@@ -34,7 +34,7 @@ export default function DeleteAccountPage() {
         fontFamily: 'Inter, system-ui, sans-serif',
         backgroundColor: 'var(--bg-color)',
         color: 'var(--text-main)',
-        minHeight: '100vh',
+        minHeight: 'calc(100vh - var(--safe-top))',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',

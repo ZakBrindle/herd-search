@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FaTimes, FaMapMarkerAlt, FaUserFriends, FaCrown, FaClock } from 'react-icons/fa';
 import type { UserData } from '../../contexts/AuthContext';
-import { getAvatarUrl } from '../../utils/userUtils';
+import Avatar from '../Avatar';
 
 interface DailyStats {
     date: string;
@@ -488,8 +488,8 @@ const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose
                                                 gap: '12px',
                                             }}
                                         >
-                                            <img
-                                                src={getAvatarUrl(dayTopFriendData.photoURL, dayTopFriendData.displayName)}
+                                            <Avatar
+                                                photoURL={dayTopFriendData.photoURL} name={dayTopFriendData.displayName}
                                                 alt={dayTopFriendData.displayName || 'Friend'}
                                                 style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #fdbb2d' }}
                                             />
@@ -518,8 +518,8 @@ const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose
                                 {topFriend ? (
                                     <>
                                         <div style={{ position: 'relative', margin: '0 auto 22px', width: '144px', height: '144px' }}>
-                                            <img
-                                                src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)}
+                                            <Avatar
+                                                photoURL={topFriend.photoURL} name={topFriend.displayName}
                                                 alt={topFriendName}
                                                 style={{
                                                     width: '144px',
@@ -588,8 +588,8 @@ const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', marginTop: '6px' }}>
                                             {topFriend && (
-                                                <img
-                                                    src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)}
+                                                <Avatar
+                                                    photoURL={topFriend.photoURL} name={topFriend.displayName}
                                                     alt={topFriendName}
                                                     style={{ width: '32px', height: '32px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #fdbb2d' }}
                                                 />
@@ -701,8 +701,8 @@ const WrappedModal: React.FC<WrappedModalProps> = ({ stats, friendsData, onClose
                                 {topFriend ? (
                                     <>
                                         <div style={{ position: 'relative', margin: '0 auto 22px', width: '144px', height: '144px' }}>
-                                            <img
-                                                src={getAvatarUrl(topFriend.photoURL, topFriend.displayName)}
+                                            <Avatar
+                                                photoURL={topFriend.photoURL} name={topFriend.displayName}
                                                 alt={topFriendName}
                                                 style={{
                                                     width: '144px',

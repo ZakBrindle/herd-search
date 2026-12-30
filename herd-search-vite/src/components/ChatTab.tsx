@@ -11,10 +11,10 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { sendPushNotification } from '../utils/apiClient';
-import { getAvatarUrl } from '../utils/userUtils';
 import type { UserData } from '../contexts/AuthContext';
 import { FaBan, FaComments, FaFlag, FaReply } from 'react-icons/fa';
 import VoteResultsModal from './modals/VoteResultsModal';
+import Avatar from './Avatar';
 
 const getPartyhatImg = (skin?: string): string => {
     if (skin === 'dino') return '/dino-hat.png';
@@ -281,8 +281,8 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                         boxSizing: 'border-box'
                     }}
                 >
-                    <img
-                        src={getAvatarUrl(sender.photoURL, sender.displayName || msg.senderName)}
+                    <Avatar
+                        photoURL={sender.photoURL} name={sender.displayName || msg.senderName}
                         alt={msg.senderName}
                         style={{
                             width: '100%',
@@ -500,9 +500,9 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
         <div className="chat-container" style={{
             display: 'flex',
             flexDirection: 'column',
-            height: 'calc(100vh - 80px)', // Full height minus nav bar
+            height: 'calc(100vh - 80px - var(--safe-top))', // Full height minus nav bar and the phone's top bar
             position: 'absolute', // Break out of flow if needed, or stick to flex
-            top: 0,
+            top: 'var(--safe-top)',
             left: 0,
             right: 0,
             bottom: '80px',
@@ -959,7 +959,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
             {/* Input Area */}
             <div className="input-area" style={{
                 position: 'fixed',
-                bottom: 'calc(68px + env(safe-area-inset-bottom, 0px))',
+                bottom: 'calc(68px + var(--safe-bottom))',
                 left: 0,
                 right: 0,
                 background: '#1e1e1e',

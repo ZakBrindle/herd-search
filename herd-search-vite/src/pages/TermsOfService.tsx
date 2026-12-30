@@ -11,7 +11,7 @@ export default function TermsOfService() {
                 color: 'var(--text-main)',
                 fontFamily: 'Inter, system-ui, sans-serif',
                 lineHeight: 1.65,
-                minHeight: '100vh',
+                minHeight: 'calc(100vh - var(--safe-top))',
                 userSelect: 'text',
             }}
         >

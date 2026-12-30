@@ -150,6 +150,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                         if (!data?.notificationPrefs) {
                             updates.notificationPrefs = DEFAULT_NOTIFICATION_PREFS;
                         }
+                        // Google's picture links stop working after a while, so take the latest one it gave us at sign-in
+                        const photoURL = user.providerData.find((p) => p.providerId === 'google.com')?.photoURL;
+                        if (photoURL && photoURL !== data?.photoURL) {
+                            updates.photoURL = photoURL;
+                            setDoc(publicProfileRef, { photoURL }, { merge: true }).catch(() => {});
+                        }
                         if (Object.keys(updates).length > 0) {
                             await updateDoc(userRef, updates);
                         }

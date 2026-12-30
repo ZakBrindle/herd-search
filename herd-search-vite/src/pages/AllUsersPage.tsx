@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { collection, getDocs, type DocumentData, doc, updateDoc, collectionGroup, arrayUnion } from 'firebase/firestore';
 import { db, auth } from '../firebase';
-import { getAvatarUrl } from '../utils/userUtils';
 
 const getPartyhatImg = (skin?: string): string => {
     if (skin === 'dino') return '/dino-hat.png';
@@ -52,6 +51,7 @@ interface UserAuditData {
 }
 
 import { useNavigate } from 'react-router-dom';
+import Avatar from '../components/Avatar';
 
 const AllUsersPage: React.FC = () => {
     const navigate = useNavigate();
@@ -314,7 +314,7 @@ const AllUsersPage: React.FC = () => {
     if (selectedUserForAction) {
         if (actionType === 'menu') {
             return (
-                <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+                <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
                     {/* Header */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '2rem' }}>
                         <button onClick={() => setSelectedUserForAction(null)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: 'white', padding: '10px', borderRadius: '50%', cursor: 'pointer' }}>
@@ -413,8 +413,8 @@ const AllUsersPage: React.FC = () => {
                                         ...(selectedUserForAction.avatarEffects?.includes('glow') ? { '--glow-color': selectedUserForAction.avatarColor === 'rainbow' ? 'var(--primary, #03dac6)' : (selectedUserForAction.avatarColor || 'var(--primary, #03dac6)') } : {})
                                     } as any}
                                 >
-                                    <img
-                                        src={getAvatarUrl(selectedUserForAction.photoURL, selectedUserForAction.displayName)}
+                                    <Avatar
+                                        photoURL={selectedUserForAction.photoURL} name={selectedUserForAction.displayName}
                                         alt="Avatar"
                                         style={{ margin: 0, border: 'none', width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }}
                                     />
@@ -532,7 +532,7 @@ const AllUsersPage: React.FC = () => {
         if (actionType === 'history') {
             const userHistory = purchases.filter(p => p.userId === selectedUserForAction.uid || (p.userEmail && p.userEmail.toLowerCase() === selectedUserForAction.email?.toLowerCase()));
             return (
-                <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+                <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
                     {/* Header */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '2rem' }}>
                         <button onClick={() => setActionType('menu')} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: 'white', padding: '10px', borderRadius: '50%', cursor: 'pointer' }}>
@@ -613,7 +613,7 @@ const AllUsersPage: React.FC = () => {
 
         if (actionType === 'override') {
             return (
-                <div style={{ minHeight: '100vh', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
+                <div style={{ minHeight: 'calc(100vh - var(--safe-top))', background: '#121212', color: 'white', padding: '1.5rem', fontFamily: 'Inter, sans-serif' }}>
                     {/* Header */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '2rem' }}>
                         <button onClick={() => setActionType('menu')} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: 'white', padding: '10px', borderRadius: '50%', cursor: 'pointer' }}>
@@ -763,6 +763,8 @@ const AllUsersPage: React.FC = () => {
             background: 'radial-gradient(circle at bottom left, #121212, #000000)',
             color: 'white',
             zIndex: 10001,
+            boxSizing: 'border-box',
+            paddingTop: 'var(--safe-top)',
             display: 'flex',
             flexDirection: 'column',
             fontFamily: 'Inter, system-ui, sans-serif'
@@ -965,7 +967,7 @@ const AllUsersPage: React.FC = () => {
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                                                 <div style={{ position: 'relative' }}>
                                                     {user.photoURL ? (
-                                                        <img src={user.photoURL} alt="" style={{ width: '40px', height: '40px', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.1)' }} />
+                                                        <Avatar photoURL={user.photoURL} name={user.displayName} alt="" style={{ width: '40px', height: '40px', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.1)' }} />
                                                     ) : (
                                                         <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                             <FaUser color="#666" size={14} />
@@ -1041,7 +1043,7 @@ const AllUsersPage: React.FC = () => {
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
                                             <div style={{ position: 'relative' }}>
                                                 {user.photoURL ? (
-                                                    <img src={user.photoURL} alt="" style={{ width: '50px', height: '50px', borderRadius: '50%', border: '2px solid rgba(255,255,255,0.1)' }} />
+                                                    <Avatar photoURL={user.photoURL} name={user.displayName} alt="" style={{ width: '50px', height: '50px', borderRadius: '50%', border: '2px solid rgba(255,255,255,0.1)' }} />
                                                 ) : (
                                                     <div style={{ width: '50px', height: '50px', borderRadius: '50%', background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                         <FaUser color="#666" />
@@ -1146,7 +1148,7 @@ const AllUsersPage: React.FC = () => {
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                                             <div style={{ position: 'relative' }}>
                                                 {user.photoURL ? (
-                                                    <img src={user.photoURL} alt="" style={{ width: '40px', height: '40px', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.1)' }} />
+                                                    <Avatar photoURL={user.photoURL} name={user.displayName} alt="" style={{ width: '40px', height: '40px', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.1)' }} />
                                                 ) : (
                                                     <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                         <FaUser color="#666" size={14} />
@@ -1222,7 +1224,7 @@ const AllUsersPage: React.FC = () => {
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
                                         <div style={{ position: 'relative' }}>
                                             {user.photoURL ? (
-                                                <img src={user.photoURL} alt="" style={{ width: '50px', height: '50px', borderRadius: '50%', border: '2px solid rgba(255,255,255,0.1)' }} />
+                                                <Avatar photoURL={user.photoURL} name={user.displayName} alt="" style={{ width: '50px', height: '50px', borderRadius: '50%', border: '2px solid rgba(255,255,255,0.1)' }} />
                                             ) : (
                                                 <div style={{ width: '50px', height: '50px', borderRadius: '50%', background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                     <FaUser color="#666" />

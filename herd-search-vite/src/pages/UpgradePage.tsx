@@ -153,7 +153,7 @@ const UpgradePage = () => {
     return (
         <div
             style={{
-                minHeight: '100vh',
+                minHeight: 'calc(100vh - var(--safe-top))',
                 background: 'var(--bg-color)',
                 color: 'var(--text-main)',
                 padding: '1.5rem',

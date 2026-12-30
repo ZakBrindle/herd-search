@@ -10,6 +10,7 @@ import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
     PieChart, Pie, Cell, LineChart, Line
 } from 'recharts';
+import Avatar from './Avatar';
 
 type Tier = 'free' | 'basic' | 'standard' | 'premium' | 'festival' | 'dev_tier_test';
 
@@ -180,7 +181,7 @@ export default function DevStats({ onClose, currentMapFilter, onSetMapFilter, on
             background: 'radial-gradient(circle at top right, #1a1a2e, #0f0f1a)',
             color: 'white',
             zIndex: 10000,
-            padding: '1rem',
+            padding: 'calc(1rem + var(--safe-top)) 1rem 1rem',
             overflowY: 'auto',
             fontFamily: 'Outfit, Inter, system-ui, sans-serif'
         }}>
@@ -591,7 +592,7 @@ export default function DevStats({ onClose, currentMapFilter, onSetMapFilter, on
                                             >
                                                 <td style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                                     {user.photoURL ? (
-                                                        <img src={user.photoURL} alt="" style={{ width: '28px', height: '28px', borderRadius: '50%' }} />
+                                                        <Avatar photoURL={user.photoURL} name={user.displayName} alt="" style={{ width: '28px', height: '28px', borderRadius: '50%' }} />
                                                     ) : (
                                                         <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                             <FaUser size={10} color="#666" />

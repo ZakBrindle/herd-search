@@ -16,7 +16,7 @@ const AdminSupportPage = () => {
     }
 
     return (
-        <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', background: '#121212' }}>
+        <div style={{ height: 'calc(100dvh - var(--safe-top))', display: 'flex', flexDirection: 'column', background: '#121212' }}>
             <div style={{ display: 'flex', gap: 8, padding: '0.75rem 1rem', flexWrap: 'wrap' }}>
                 {(['reports', 'tickets'] as const).map((t) => (
                     <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={`btn ${tab === t ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 44 }}>

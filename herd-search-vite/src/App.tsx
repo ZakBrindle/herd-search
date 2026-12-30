@@ -5,9 +5,8 @@ import inviteToSquadImg from './assets/inviteToSquad.png';
 import welcomeWaveImg from './assets/welcomeWave.png';
 import {
   FaMapMarkerAlt, FaCog, FaTrash, FaPencilAlt, FaMap, FaUserFriends, FaUser, FaTimes, FaGhost, FaComments, FaClock, FaChevronDown, FaCheckCircle, FaSync, FaChevronLeft, FaPlus, FaQrcode, FaCamera, FaStar, FaRegStar, FaTint, FaGem, FaUserPlus, FaFirstAid, FaCalendarAlt,
-  FaExpand, FaCompress, FaBars, FaVoteYea
+  FaExpand, FaBars, FaVoteYea
 } from 'react-icons/fa';
-import { getAvatarUrl } from './utils/userUtils';
 import {
   getRedirectResult
 } from "firebase/auth";
@@ -165,6 +164,11 @@ const OVERLAY_ICONS = [
 ];
 
 import { PLANS, TIER_LIMITS } from './constants/plans';
+import Avatar from './components/Avatar';
+import { fitView } from './utils/mapView';
+
+/** Share of the map's width on screen when full screen opens: 300% zoom, which fills a phone held upright. */
+const FULLSCREEN_SIZE = 1 / 3;
 
 // --- Helper Components ---
 const FriendStatus = ({ friend, mySquadId }: { friend: UserData, mySquadId?: string }) => {
@@ -1512,6 +1516,18 @@ export default function App() {
     Boolean(u?.location) && clock - (u!.lastUpdate || 0) < ((userData?.markerFadeHours || 2) + 1) * 60 * 60 * 1000 &&
     !(u!.ghostMode && u!.ghostModeExpiry && u!.ghostModeExpiry > clock));
   const peopleOnThisMap = squadSharingLocation.filter(isOnThisMap).map((u) => u.location!);
+  // --- Full screen: opens zoomed in, and the arrows keep that zoom ---
+  const screenShare = () => ({ width: 1, height: window.innerHeight / (window.innerWidth * 1055 / 1400) });
+  const seesFullHeight = (view: MapView) => screenShare().height * view.size > 0.8;
+  const fullscreenAround = (x: number, y: number, size: number) =>
+    fitView({ name: '', x: x - size / 2, y: y - size / 2, size }, { minZoom: 1, maxZoom: 6, frame: screenShare() });
+  const showFullscreen = (view: MapView) => setFullscreenView(view.size > 0.99 ? view :
+    fullscreenAround(view.x + view.size / 2, view.y + view.size / 2, fullscreenView.size > 0.75 ? FULLSCREEN_SIZE : Math.min(fullscreenView.size, view.size)));
+  const fullscreenOpeningView = () => {
+    const from = mapView.size < 0.99 ? mapView : closeUps[festival.startCloseUp] ?? WHOLE_MAP;
+    const middle = mapView.size > 0.99 && userData?.location && isOnThisMap(userData) ? userData.location : { x: from.x + from.size / 2, y: from.y + from.size / 2 };
+    return fullscreenAround(middle.x, middle.y, Math.min(FULLSCREEN_SIZE, mapView.size));
+  };
   const mapSrc = mapImage(festival, hideIcons ? 'noIcons' : mapStyleFor(userData?.mapPreference, new Date(clock).getHours()), highQuality);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const currentPolygonPoints = useRef<Point[]>([]);
@@ -3595,6 +3611,9 @@ export default function App() {
     return (
       <div style={{
         height: '100dvh',
+        // Fills the space behind the phone's own top bar with this page's colour
+        paddingTop: 'var(--safe-top)',
+        zIndex: 2501,
         display: 'flex',
         flexDirection: 'column',
         position: 'relative',
@@ -3602,7 +3621,7 @@ export default function App() {
         color: 'white',
         overflow: 'hidden',
         maxWidth: '600px',
-        margin: '0 auto',
+        margin: 'calc(-1 * var(--safe-top)) auto 0',
         width: '100%',
         boxSizing: 'border-box'
       }}>
@@ -3839,7 +3858,7 @@ export default function App() {
           maxHeight: '100%',
           overflowY: 'auto',
           boxSizing: 'border-box',
-          padding: '16px 20px calc(24px + env(safe-area-inset-bottom, 0px))',
+          padding: '16px 20px calc(24px + var(--safe-bottom))',
           background: 'linear-gradient(180deg, rgba(10,10,10,0) 0%, rgba(10,10,10,0.95) 30%, #0a0a0a 100%)',
           backdropFilter: 'blur(10px)',
           borderTop: '1px solid rgba(255,255,255,0.03)',
@@ -3950,7 +3969,7 @@ export default function App() {
             {activeTab === 'profile' ? 'Profile' : activeTab === 'whats-on' ? "What's On" : 'Herd Search'}
           </Link>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           {userData?.useGps && (
             <div
               onClick={(e) => { e.stopPropagation(); updateGpsLocation(); }}
@@ -4004,10 +4023,12 @@ export default function App() {
                   background: 'linear-gradient(45deg, var(--primary), var(--secondary))',
                   border: 'none',
                   borderRadius: '8px',
-                  padding: '8px 16px',
+                  padding: '8px 10px',
+                  minHeight: '40px',
+                  whiteSpace: 'nowrap',
                   color: 'black',
                   fontWeight: 'bold',
-                  fontSize: '0.85rem',
+                  fontSize: '0.78rem',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
@@ -4044,7 +4065,7 @@ export default function App() {
 
           {activeTab !== 'profile' && (
             <div className="user-controls" onClick={() => setActiveTab('profile')} style={{ cursor: 'pointer' }}>
-              {userData?.photoURL && <img className="avatar" src={userData.photoURL} alt="Profile" />}
+              {userData && <Avatar className="avatar" photoURL={userData.photoURL} name={userData.displayName} alt="Profile" />}
             </div>
           )}
         </div>
@@ -4064,7 +4085,7 @@ export default function App() {
               onClick={() => window.location.reload()}
               style={{
                 position: 'absolute',
-                top: '60px',
+                top: 'calc(60px + var(--safe-top))',
                 left: '50%',
                 transform: 'translateX(-50%)',
                 zIndex: 2000,
@@ -4390,7 +4411,7 @@ export default function App() {
               aria-label="Open fullscreen map"
               onClick={() => {
                 setIsFullscreenMap(true);
-                setFullscreenView(mapView);
+                setFullscreenView(fullscreenOpeningView());
               }}
               style={{
                 position: 'absolute',
@@ -4584,7 +4605,7 @@ export default function App() {
                           ...(u.avatarEffects?.includes('glow') ? { '--glow-color': u.avatarColor === 'rainbow' ? 'var(--primary)' : (u.avatarColor || 'var(--primary)') } : {})
                         } as any}
                       >
-                        <img src={getAvatarUrl(u.photoURL, u.displayName)} className="marker-avatar" alt={u.displayName} style={{ border: 'none', margin: 0 }} />
+                        <Avatar photoURL={u.photoURL} name={u.displayName} className="marker-avatar" alt={u.displayName} style={{ border: 'none', margin: 0 }} />
                         {u.avatarEffects?.includes('crown') && isEligibleForCrown(u) && (
                           <span className="crown-icon-marker">👑</span>
                         )}
@@ -4631,8 +4652,8 @@ export default function App() {
                         background: '#333',
                         padding: 0
                       }}>
-                        <img src={getAvatarUrl(u1.photoURL, u1.displayName)} style={{ position: 'absolute', left: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u1.lastUpdate) }} />
-                        <img src={getAvatarUrl(u2.photoURL, u2.displayName)} style={{ position: 'absolute', right: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u2.lastUpdate) }} />
+                        <Avatar photoURL={u1.photoURL} name={u1.displayName} style={{ position: 'absolute', left: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u1.lastUpdate) }} />
+                        <Avatar photoURL={u2.photoURL} name={u2.displayName} style={{ position: 'absolute', right: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u2.lastUpdate) }} />
                         {/* Divider line */}
                         <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: '1px', background: 'white' }}></div>
                       </div>
@@ -4664,11 +4685,11 @@ export default function App() {
                       gridTemplateRows: '1fr 1fr'
                     }}>
                       {/* TL */}
-                      <img src={getAvatarUrl(displayUsers[0]?.photoURL, displayUsers[0]?.displayName)} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[0]?.lastUpdate) }} />
+                      <Avatar photoURL={displayUsers[0]?.photoURL} name={displayUsers[0]?.displayName} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[0]?.lastUpdate) }} />
                       {/* TR */}
-                      <img src={getAvatarUrl(displayUsers[1]?.photoURL, displayUsers[1]?.displayName)} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[1]?.lastUpdate) }} />
+                      <Avatar photoURL={displayUsers[1]?.photoURL} name={displayUsers[1]?.displayName} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[1]?.lastUpdate) }} />
                       {/* BL */}
-                      <img src={getAvatarUrl(displayUsers[2]?.photoURL, displayUsers[2]?.displayName)} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[2]?.lastUpdate) }} />
+                      <Avatar photoURL={displayUsers[2]?.photoURL} name={displayUsers[2]?.displayName} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[2]?.lastUpdate) }} />
                       {/* BR (Plus) */}
                       <div style={{ width: '100%', height: '100%', background: '#444', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold', fontSize: '10px' }}>
                         +
@@ -4696,8 +4717,8 @@ export default function App() {
                   top: `${Math.max(0, Math.min(100, u.location.y * 100))}%`,
                   zIndex: isMe ? 20 : 10
                 }}>
-                  <img
-                    src={getAvatarUrl(u.photoURL, u.displayName)}
+                  <Avatar
+                    photoURL={u.photoURL} name={u.displayName}
                     className="marker-avatar"
                     alt={u.displayName}
                     style={{ borderColor }}
@@ -4741,8 +4762,8 @@ export default function App() {
               {/* Floating Zoom & Exit Fullscreen Controls Panel */}
               <div style={{
                 position: 'absolute',
-                bottom: '24px',
-                right: '24px',
+                bottom: 'calc(16px + var(--safe-bottom))',
+                right: '16px',
                 zIndex: 100000,
                 display: 'flex',
                 flexDirection: 'column',
@@ -4809,7 +4830,7 @@ export default function App() {
                 {/* Exit Fullscreen Button directly UNDER Zoom controls */}
                 <button
                   onClick={() => setIsFullscreenMap(false)}
-                  title="Exit Fullscreen"
+                  aria-label="Close fullscreen map"
                   style={{
                     width: '44px',
                     height: '44px',
@@ -4824,11 +4845,11 @@ export default function App() {
                     transition: 'all 0.2s'
                   }}
                 >
-                  <FaCompress size={18} />
+                  <FaTimes size={20} />
                 </button>
               </div>
 
-              <MapViewControls closeUps={closeUps} view={fullscreenView} startCloseUp={festival.startCloseUp} people={peopleOnThisMap} onChange={setFullscreenView} />
+              <MapViewControls closeUps={closeUps} view={fullscreenView} startCloseUp={festival.startCloseUp} people={peopleOnThisMap} fullscreen sideways={seesFullHeight(fullscreenView)} onChange={showFullscreen} />
 
               {/* Map Container Viewport */}
               <div style={{ position: 'relative', width: '100%', flexShrink: 0, aspectRatio: '1400 / 1055' }}>
@@ -4987,7 +5008,7 @@ export default function App() {
                               ...(u.avatarEffects?.includes('glow') ? { '--glow-color': u.avatarColor === 'rainbow' ? 'var(--primary)' : (u.avatarColor || 'var(--primary)') } : {})
                             } as any}
                           >
-                            <img src={getAvatarUrl(u.photoURL, u.displayName)} className="marker-avatar" alt={u.displayName} style={{ border: 'none', margin: 0 }} />
+                            <Avatar photoURL={u.photoURL} name={u.displayName} className="marker-avatar" alt={u.displayName} style={{ border: 'none', margin: 0 }} />
                             {u.avatarEffects?.includes('crown') && isEligibleForCrown(u) && (
                               <span className="crown-icon-marker">👑</span>
                             )}
@@ -5037,8 +5058,8 @@ export default function App() {
                             background: '#333',
                             padding: 0
                           }}>
-                            <img src={getAvatarUrl(u1.photoURL, u1.displayName)} style={{ position: 'absolute', left: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u1.lastUpdate) }} />
-                            <img src={getAvatarUrl(u2.photoURL, u2.displayName)} style={{ position: 'absolute', right: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u2.lastUpdate) }} />
+                            <Avatar photoURL={u1.photoURL} name={u1.displayName} style={{ position: 'absolute', left: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u1.lastUpdate) }} />
+                            <Avatar photoURL={u2.photoURL} name={u2.displayName} style={{ position: 'absolute', right: 0, top: 0, width: '50%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(u2.lastUpdate) }} />
                             <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: '1px', background: 'white' }}></div>
                           </div>
                           <div className="marker-label" style={{ whiteSpace: 'nowrap' }}>{name1} & {name2}</div>
@@ -5070,9 +5091,9 @@ export default function App() {
                           gridTemplateColumns: '1fr 1fr',
                           gridTemplateRows: '1fr 1fr'
                         }}>
-                          <img src={getAvatarUrl(displayUsers[0]?.photoURL, displayUsers[0]?.displayName)} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[0]?.lastUpdate) }} />
-                          <img src={getAvatarUrl(displayUsers[1]?.photoURL, displayUsers[1]?.displayName)} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[1]?.lastUpdate) }} />
-                          <img src={getAvatarUrl(displayUsers[2]?.photoURL, displayUsers[2]?.displayName)} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[2]?.lastUpdate) }} />
+                          <Avatar photoURL={displayUsers[0]?.photoURL} name={displayUsers[0]?.displayName} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[0]?.lastUpdate) }} />
+                          <Avatar photoURL={displayUsers[1]?.photoURL} name={displayUsers[1]?.displayName} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[1]?.lastUpdate) }} />
+                          <Avatar photoURL={displayUsers[2]?.photoURL} name={displayUsers[2]?.displayName} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: getMapUserOpacity(displayUsers[2]?.lastUpdate) }} />
                           <div style={{ width: '100%', height: '100%', background: '#444', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold', fontSize: '10px' }}>
                             +
                           </div>
@@ -5098,8 +5119,8 @@ export default function App() {
                       top: `${Math.max(0, Math.min(100, u.location.y * 100))}%`,
                       zIndex: isMe ? 20 : 10
                     }}>
-                      <img
-                        src={getAvatarUrl(u.photoURL, u.displayName)}
+                      <Avatar
+                        photoURL={u.photoURL} name={u.displayName}
                         className="marker-avatar"
                         alt={u.displayName}
                         style={{ borderColor }}
@@ -5458,7 +5479,7 @@ export default function App() {
                             ...(member.avatarEffects?.includes('glow') ? { '--glow-color': member.avatarColor === 'rainbow' ? 'var(--primary)' : (member.avatarColor || 'var(--primary)') } : {})
                           } as any}
                         >
-                          <img src={getAvatarUrl(member.photoURL, member.displayName)} className="avatar" alt="Avatar" style={{ margin: 0, border: 'none' }} />
+                          <Avatar photoURL={member.photoURL} name={member.displayName} className="avatar" alt="Avatar" style={{ margin: 0, border: 'none' }} />
                         </div>
                         {member.avatarEffects?.includes('crown') && isEligibleForCrown(member) && (
                           <span style={{ position: 'absolute', top: '-10px', left: '50%', transform: 'translateX(-50%)', fontSize: '14px', zIndex: 5 }}>👑</span>
@@ -5482,12 +5503,12 @@ export default function App() {
                         <span style={{ color: 'var(--text-muted)' }}>Ghost Mode 👻</span> :
                         ((member.currentArea === 'The Wilds' || member.currentArea === 'Out of bounds') ?
                           <>
-                            Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#888' }}>
+                            Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}{otherFestivalLabel(member)}</span><span style={{ display: 'block', color: '#888' }}>
                               ({formatRelativeTime(member.lastUpdate)})
                             </span>
                           </> :
                           <>
-                            Location: <span className="location-tag">{member.currentArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#666' }}>
+                            Location: <span className="location-tag">{member.currentArea || 'Unknown'}{otherFestivalLabel(member)}</span><span style={{ display: 'block', color: '#888' }}>
                               ({formatRelativeTime(member.lastUpdate)})
                             </span>
                           </>
@@ -5522,11 +5543,7 @@ export default function App() {
                   }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        {friend?.photoURL ? (
-                          <img src={getAvatarUrl(friend.photoURL, friend.displayName)} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
-                        ) : (
-                          <div className="avatar" style={{ background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #ffc107', color: '#ffc107' }}>?</div>
-                        )}
+                        <Avatar photoURL={friend?.photoURL} name={friend?.displayName || getDisplayNameByUid(invite.to)} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
                         <span style={{ fontWeight: 'bold' }}>{friend?.displayName || getDisplayNameByUid(invite.to)}</span>
                       </div>
                       <p style={{ fontSize: '0.75rem', margin: 0, color: '#ffc107' }}>
@@ -5646,7 +5663,7 @@ export default function App() {
                         borderRadius: '12px'
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
-                          <img src={getAvatarUrl(event.user.photoURL, event.user.displayName)} alt="Avatar" className="avatar" style={{ width: '32px', height: '32px', border: isMine ? '1px solid var(--primary)' : '1px solid #444' }} />
+                          <Avatar photoURL={event.user.photoURL} name={event.user.displayName} alt="Avatar" className="avatar" style={{ width: '32px', height: '32px', border: isMine ? '1px solid var(--primary)' : '1px solid #444' }} />
                           <div style={{ overflow: 'hidden', flex: 1 }}>
                             <div style={{
                               fontSize: '0.85rem',
@@ -5840,7 +5857,7 @@ export default function App() {
                         </div>
                       );
                     })()}
-                    <img src={getAvatarUrl(member.photoURL, member.displayName)} className="avatar" alt="Avatar" />
+                    <Avatar photoURL={member.photoURL} name={member.displayName} className="avatar" alt="Avatar" />
                     <div>
                       <h3>
                         {leaderUid === member.uid && '👑 '}
@@ -5852,13 +5869,13 @@ export default function App() {
                         ) : (
                           (member.currentArea === 'The Wilds' || member.currentArea === 'Out of bounds') ? (
                             <>
-                              Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#888' }}>
+                              Last Seen <span className="location-tag">{member.lastKnownArea || 'Unknown'}{otherFestivalLabel(member)}</span><span style={{ display: 'block', color: '#888' }}>
                                 ({formatRelativeTime(member.lastUpdate)})
                               </span>
                             </>
                           ) : (
                             <>
-                              Location: <span className="location-tag">{member.currentArea || 'Unknown'}{otherFestivalLabel(member)}</span> <span style={{ color: '#666' }}>
+                              Location: <span className="location-tag">{member.currentArea || 'Unknown'}{otherFestivalLabel(member)}</span><span style={{ display: 'block', color: '#888' }}>
                                 ({formatRelativeTime(member.lastUpdate)})
                               </span>
                             </>
@@ -5896,11 +5913,7 @@ export default function App() {
                   }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        {friend?.photoURL ? (
-                          <img src={getAvatarUrl(friend.photoURL, friend.displayName)} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
-                        ) : (
-                          <div className="avatar" style={{ background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #ffc107', color: '#ffc107' }}>?</div>
-                        )}
+                        <Avatar photoURL={friend?.photoURL} name={friend?.displayName || getDisplayNameByUid(invite.to)} className="avatar" style={{ border: '1px solid #ffc107', width: '35px', height: '35px' }} alt="Avatar" />
                         <span style={{ fontWeight: 'bold' }}>{friend?.displayName || getDisplayNameByUid(invite.to)}</span>
                       </div>
                       <p style={{ fontSize: '0.75rem', margin: 0, color: '#ffc107' }}>
@@ -6010,7 +6023,7 @@ export default function App() {
           <div className="squad-list">
             {friendsData.filter((f: any) => userData?.friends?.includes(f.uid)).map((friend: any) => (
               <div key={friend.uid} className="card" onClick={() => { setSelectedMember(friend); setSelectedMemberContext('friend'); }}>
-                <img src={getAvatarUrl(friend.photoURL, friend.displayName)} className="avatar" alt="Avatar" style={{ borderColor: friend.avatarColor || 'var(--primary)' }} />
+                <Avatar photoURL={friend.photoURL} name={friend.displayName} className="avatar" alt="Avatar" style={{ borderColor: friend.avatarColor || 'var(--primary)' }} />
                 <div>
                   <h3>{friend.displayName}</h3>
                   <p><FriendStatus friend={friend} mySquadId={userData?.squadId} /></p>
@@ -6054,7 +6067,7 @@ export default function App() {
           {renderHeader()}
 
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '1rem' }}>
-            {userData?.photoURL && (
+            {userData && (
               <div style={{ position: 'relative', marginBottom: '1rem' }}>
                 {userData.avatarEffects?.includes('crown') && isEligibleForCrown(userData) && (
                   <span className="crown-icon">👑</span>
@@ -6088,7 +6101,7 @@ export default function App() {
                     ...(userData.avatarEffects?.includes('glow') ? { '--glow-color': userData.avatarColor === 'rainbow' ? 'var(--primary)' : (userData.avatarColor || 'var(--primary)') } : {})
                   } as any}
                 >
-                  <img className="avatar-large" src={getAvatarUrl(userData.photoURL, userData.displayName)} alt="Profile" style={{ margin: 0, border: 'none' }} />
+                  <Avatar className="avatar-large" photoURL={userData.photoURL} name={userData.displayName} alt="Profile" style={{ margin: 0, border: 'none' }} />
                   {tier !== 'free' && (
                     <div className="sparkles-overlay" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
                       <div className="sparkle"></div>
@@ -6223,7 +6236,7 @@ export default function App() {
                           ...(userData?.avatarEffects?.includes('glow') ? { '--glow-color': userData?.avatarColor === 'rainbow' ? 'var(--primary)' : (userData?.avatarColor || 'var(--primary)') } : {})
                         } as any}
                       >
-                        <img src={getAvatarUrl(userData?.photoURL, userData?.displayName)} className="avatar" alt="Avatar" style={{ margin: 0, border: 'none', width: '50px', height: '50px' }} />
+                        <Avatar photoURL={userData?.photoURL} name={userData?.displayName} className="avatar" alt="Avatar" style={{ margin: 0, border: 'none', width: '50px', height: '50px' }} />
                         {userData?.avatarEffects?.includes('crown') && isEligibleForCrown(userData) && (
                           <span style={{ position: 'absolute', top: '-12px', left: '50%', transform: 'translateX(-50%)', fontSize: '16px', zIndex: 5 }}>👑</span>
                         )}
@@ -7199,7 +7212,7 @@ export default function App() {
             borderBottom: '1px solid rgba(255,255,255,0.05)',
             background: 'rgba(255,255,255,0.02)',
             position: 'sticky',
-            top: 0,
+            top: 'var(--safe-top)',
             zIndex: 10
           }}>
             <button
@@ -7665,9 +7678,9 @@ export default function App() {
                     ...(selectedMember.avatarEffects?.includes('glow') ? { '--glow-color': selectedMember.avatarColor === 'rainbow' ? 'var(--primary)' : (selectedMember.avatarColor || 'var(--primary)') } : {})
                   } as any}
                 >
-                  <img
+                  <Avatar
                     className="avatar-large"
-                    src={getAvatarUrl(selectedMember.photoURL, selectedMember.displayName)}
+                    photoURL={selectedMember.photoURL} name={selectedMember.displayName}
                     alt="Avatar"
                     style={{ margin: 0, border: 'none', width: '100%', height: '100%', objectFit: 'cover' }}
                   />
@@ -8489,16 +8502,7 @@ export default function App() {
                             justifyContent: 'center',
                             flexShrink: 0
                           }}>
-                            {photoURL ? (
-                              <img
-                                src={photoURL}
-                                alt="Avatar"
-                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                onError={(e) => { (e.target as HTMLImageElement).src = getAvatarUrl(null, displayName); }}
-                              />
-                            ) : (
-                              <div style={{ fontSize: '1.2rem', color: '#555' }}><FaUser /></div>
-                            )}
+                            <Avatar photoURL={photoURL} name={displayName} alt="Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                           </div>
                           <div style={{ flex: 1 }}>
                             <strong style={{ fontSize: '1rem', display: 'block' }}>{displayName === req.from ? 'Someone' : displayName}</strong>
@@ -8739,7 +8743,7 @@ export default function App() {
                           border: '1px solid rgba(255,255,255,0.05)'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                            <img src={getAvatarUrl(friend.photoURL, friend.displayName)} style={{ width: 36, height: 36, borderRadius: '50%', border: '1px solid #444' }} alt="Avatar" />
+                            <Avatar photoURL={friend.photoURL} name={friend.displayName} style={{ width: 36, height: 36, borderRadius: '50%', border: '1px solid #444' }} alt="Avatar" />
                             <span style={{ fontWeight: '500' }}>{friend.displayName}</span>
                           </div>
                           {isInvited ? (
@@ -9131,7 +9135,7 @@ export default function App() {
       )}
 
       {showAdminBilling && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', background: '#121212', zIndex: 4000, overflowY: 'auto' }}>
+        <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', background: '#121212', zIndex: 4000, overflowY: 'auto', boxSizing: 'border-box', paddingTop: 'var(--safe-top)' }}>
           <BillingPage onClose={() => setShowAdminBilling(false)} isDev={userData?.isDev || false} />
         </div>
       )}
@@ -9919,7 +9923,7 @@ export default function App() {
           onClick={() => setBannerMessage(null)}
           style={{
             position: 'fixed',
-            top: '20px',
+            top: 'calc(12px + var(--safe-top))',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 100005,

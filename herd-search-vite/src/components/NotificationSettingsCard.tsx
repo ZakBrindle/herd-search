@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { doc, updateDoc } from 'firebase/firestore';
-import { FaBell, FaBellSlash, FaPaperPlane } from 'react-icons/fa';
+import { FaBell, FaBellSlash, FaChevronDown, FaPaperPlane } from 'react-icons/fa';
 import { db } from '../firebase';
 import { apiPost } from '../utils/apiClient';
 import {
@@ -96,6 +96,7 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
     onFeedback,
 }) => {
     const [busy, setBusy] = useState(false);
+    const [showMore, setShowMore] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testStatus, setTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
     const prefs = normalizeNotificationPrefs(notificationPrefs);
@@ -257,9 +258,24 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
             </div>
 
             {isMasterOn && (
+                <button
+                    type="button"
+                    aria-expanded={showMore}
+                    onClick={() => setShowMore(!showMore)}
+                    style={{
+                        width: '100%', minHeight: '44px', marginTop: '0.5rem', marginBottom: '-0.5rem', background: 'none', border: 'none', cursor: 'pointer',
+                        color: 'var(--secondary)', fontSize: '0.88rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                    }}
+                >
+                    {showMore ? 'View Less' : 'View More'}
+                    <FaChevronDown size={12} style={{ transform: showMore ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
+                </button>
+            )}
+
+            {isMasterOn && showMore && (
                 <div
                     style={{
-                        marginTop: '1rem',
+                        marginTop: '0.75rem',
                         paddingTop: '0.85rem',
                         borderTop: '1px solid var(--border)',
                         display: 'flex',
