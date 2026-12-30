@@ -49,11 +49,15 @@ jobs:
 
       - name: Build for the simulator
         run: |
-          set -o pipefail
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios \
             GOOGLE_REVERSED_CLIENT_ID=com.googleusercontent.apps.123456789012-demo \
-            CODE_SIGNING_ALLOWED=NO build | tee xcodebuild.log | grep -E "error:|warning: .*App/App|BUILD"
+            CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 && echo "Built" || {
+              tail -40 xcodebuild.log
+              # Shown on the run's page, so the reason can be read without opening the full log
+              grep -E "error:" xcodebuild.log | sort -u | head -9 | sed 's/^/::error::/'
+              exit 1
+            }
 
       - name: Open it and take a picture
         run: |
