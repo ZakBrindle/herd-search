@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import { collection, getDocs, type DocumentData, doc, updateDoc, collectionGroup, arrayUnion } from 'firebase/firestore';
-import { db, auth } from '../firebase';
+import { collection, getDocs, type DocumentData, doc, updateDoc, collectionGroup } from 'firebase/firestore';
+import { db } from '../firebase';
 
 const getPartyhatImg = (skin?: string): string => {
     if (skin === 'dino') return '/dino-hat.png';
@@ -69,76 +69,6 @@ const AllUsersPage: React.FC = () => {
     const [selectedUserForAction, setSelectedUserForAction] = useState<any | null>(null);
     const [actionType, setActionType] = useState<'menu' | 'history' | 'override'>('menu');
     const [viewMode, setViewMode] = useState<'detailed' | 'simple'>('detailed');
-
-    const handleForceAddFriend = async () => {
-        const myUid = auth.currentUser?.uid;
-        if (!myUid) {
-            alert("No current user logged in.");
-            return;
-        }
-        if (!selectedUserForAction?.uid) return;
-        try {
-            // Add them to my friends list
-            await updateDoc(doc(db, "users", myUid), {
-                friends: arrayUnion(selectedUserForAction.uid)
-            });
-            // Add me to their friends list
-            await updateDoc(doc(db, "users", selectedUserForAction.uid), {
-                friends: arrayUnion(myUid)
-            });
-            alert(`Successfully forced connection! You and ${selectedUserForAction.displayName || 'this user'} are now friends.`);
-            setSelectedUserForAction(null);
-            window.location.reload();
-        } catch (err: any) {
-            console.error("Force Add Friend failed:", err);
-            alert("Failed to force add friend: " + err.message);
-        }
-    };
-
-    const handleForceAddSquad = async () => {
-        const myUid = auth.currentUser?.uid;
-        if (!myUid) {
-            alert("No current user logged in.");
-            return;
-        }
-        if (!selectedUserForAction?.uid) return;
-        const myProfile = users.find(u => u.uid === myUid);
-        if (!myProfile || !myProfile.squadId) {
-            alert("Could not locate your user profile or your active squad.");
-            return;
-        }
-
-        try {
-            // 1. Force add as friends if not already
-            const isFriend = myProfile.friends?.includes(selectedUserForAction.uid);
-            if (!isFriend) {
-                await updateDoc(doc(db, "users", myUid), {
-                    friends: arrayUnion(selectedUserForAction.uid)
-                });
-                await updateDoc(doc(db, "users", selectedUserForAction.uid), {
-                    friends: arrayUnion(myUid)
-                });
-            }
-
-            // 2. Set squad details on the target user
-            await updateDoc(doc(db, "users", selectedUserForAction.uid), {
-                squadId: myProfile.squadId,
-                squadOwnerId: myProfile.squadOwnerId || myUid
-            });
-
-            // 3. Add to squad members list
-            await updateDoc(doc(db, "squads", myProfile.squadId), {
-                members: arrayUnion(selectedUserForAction.uid)
-            });
-
-            alert(`Successfully forced ${selectedUserForAction.displayName || 'this user'} into your squad!`);
-            setSelectedUserForAction(null);
-            window.location.reload();
-        } catch (err: any) {
-            console.error("Force Add Squad failed:", err);
-            alert("Failed to force add to squad: " + err.message);
-        }
-    };
 
     useEffect(() => {
         const fetchData = async () => {
@@ -473,41 +403,6 @@ const AllUsersPage: React.FC = () => {
                             }}
                         >
                             Manually Override Tier ⚙️
-                        </button>
-
-                        {/* Force Action Buttons */}
-                        <button 
-                            onClick={handleForceAddFriend}
-                            style={{
-                                background: 'linear-gradient(45deg, #4caf50, #2e7d32)',
-                                color: 'white',
-                                border: 'none',
-                                padding: '15px',
-                                borderRadius: '10px',
-                                fontSize: '1rem',
-                                fontWeight: 'bold',
-                                cursor: 'pointer',
-                                transition: 'transform 0.1s'
-                            }}
-                        >
-                            Force Add Friend 🤝
-                        </button>
-
-                        <button 
-                            onClick={handleForceAddSquad}
-                            style={{
-                                background: 'linear-gradient(45deg, #ff9800, #f57c00)',
-                                color: 'white',
-                                border: 'none',
-                                padding: '15px',
-                                borderRadius: '10px',
-                                fontSize: '1rem',
-                                fontWeight: 'bold',
-                                cursor: 'pointer',
-                                transition: 'transform 0.1s'
-                            }}
-                        >
-                            Force Add Squad 👥
                         </button>
 
                         <button 
