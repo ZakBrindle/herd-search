@@ -2,6 +2,8 @@ ext {
     minSdkVersion = 24
     // Google sign-in through Android's own account picker
     rgcfaIncludeGoogle = true
+    // The plugin's default, 24.0.1, stops R8 renaming most of Google's code. Google fixed that in 24.1.0
+    firebaseAuthVersion = '24.1.0'
     compileSdkVersion = 36
     targetSdkVersion = 36
     androidxActivityVersion = '1.11.0'
