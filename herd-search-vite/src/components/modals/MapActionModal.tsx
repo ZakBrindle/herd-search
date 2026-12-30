@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import ShareTentToggle from '../ShareTentToggle';
-import { FaTimes, FaTrash, FaMapMarkerAlt } from 'react-icons/fa';
+import Popup from '../Popup';
+import { FaCampground, FaTrash, FaMapMarkerAlt, FaVoteYea } from 'react-icons/fa';
 
 interface AreaOption {
     id: string;
@@ -38,62 +39,21 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
 }) => {
     const [busy, setBusy] = useState(false);
 
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !busy) onClose();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [busy, onClose]);
-
     const sortedAreas = [...areas].sort((a, b) => a.name.localeCompare(b.name));
 
     return (
-        <div
-            className="modal-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-label={mode === 'tent' ? 'My Tent Pin' : 'Vote We Go'}
-            onClick={() => !busy && onClose()}
+        <Popup
+            icon={mode === 'tent' ? <FaCampground /> : <FaVoteYea />}
+            tone={mode === 'tent' ? 'warm' : undefined}
+            title={mode === 'tent' ? (justSaved ? 'Tent pin saved' : 'My tent pin') : 'Vote we go'}
+            subtitle={mode === 'tent'
+                ? 'Find your way back at 3 AM. Only you can see it unless you share it.'
+                : 'Pick a place. Your squad gets 15 minutes to vote.'}
+            onClose={onClose}
+            busy={busy}
         >
-            <div
-                className="modal-content"
-                onClick={(e) => e.stopPropagation()}
-                style={{ maxWidth: '400px', position: 'relative', padding: '1.5rem' }}
-            >
-                <button
-                    type="button"
-                    aria-label="Close"
-                    onClick={onClose}
-                    disabled={busy}
-                    style={{
-                        position: 'absolute',
-                        top: '10px',
-                        right: '10px',
-                        width: '44px',
-                        height: '44px',
-                        borderRadius: '50%',
-                        border: 'none',
-                        background: 'rgba(255,255,255,0.06)',
-                        color: '#fff',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                    }}
-                >
-                    <FaTimes size={16} />
-                </button>
-
                 {mode === 'tent' && (
                     <div>
-                        <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.3rem', color: '#ffb74d' }}>
-                            ⛺ {justSaved ? 'Tent Pin Saved' : 'My Tent Pin'}
-                        </h3>
-                        <p style={{ margin: '0 0 1.25rem', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                            Save your tent or camper spot so you can always find your way back at 3 AM. Only you can see it unless you share it.
-                        </p>
-
                         {onShareTent && (
                             <div style={{ marginBottom: '1.25rem' }}>
                                 <ShareTentToggle
@@ -107,11 +67,11 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                             </div>
                         )}
 
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                        <div className="popup-stack">
                             {canDropHere && onDropTentHere && (
                                 <button
                                     type="button"
-                                    className="btn btn-primary w-full"
+                                    className="btn btn-warm"
                                     disabled={busy}
                                     onClick={async () => {
                                         setBusy(true);
@@ -121,9 +81,8 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                                             setBusy(false);
                                         }
                                     }}
-                                    style={{ minHeight: '46px', background: '#ffb74d', color: '#000', fontWeight: 700 }}
                                 >
-                                    Drop Tent Pin at My Current Location
+                                    Put my tent where I am now
                                 </button>
                             )}
 
@@ -136,9 +95,8 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                                         onClose();
                                         onStartMoveTent();
                                     }}
-                                    style={{ minHeight: '44px' }}
                                 >
-                                    {hasTentPin ? 'Tap Map to Move Tent Pin' : 'Tap Map to Place Tent Pin'}
+                                    {hasTentPin ? 'Move it on the map' : 'Place it on the map'}
                                 </button>
                             )}
 
@@ -156,9 +114,8 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                                             setBusy(false);
                                         }
                                     }}
-                                    style={{ minHeight: '44px' }}
                                 >
-                                    <FaTrash size={13} /> Remove Tent Pin
+                                    <FaTrash size={13} /> Remove tent pin
                                 </button>
                             )}
                         </div>
@@ -166,24 +123,7 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                 )}
 
                 {mode === 'vote' && (
-                    <div>
-                        <h3 style={{ margin: '0 0 0.4rem', fontSize: '1.3rem', color: 'var(--primary)' }}>
-                            🗳️ Vote We Go
-                        </h3>
-                        <p style={{ margin: '0 0 1rem', fontSize: '0.88rem', color: 'var(--text-muted)' }}>
-                            Pick a stage or area to start a 15-minute Squad Vote:
-                        </p>
-
-                        <div
-                            style={{
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '0.5rem',
-                                maxHeight: '50vh',
-                                overflowY: 'auto',
-                                paddingRight: '4px',
-                            }}
-                        >
+                        <div className="popup-list">
                             {sortedAreas.length === 0 ? (
                                 <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '1rem 0' }}>
                                     No festival areas loaded yet.
@@ -197,24 +137,16 @@ const MapActionModal: React.FC<MapActionModalProps> = ({
                                             onSelectVoteArea?.(area.id);
                                             onClose();
                                         }}
-                                        className="btn btn-secondary w-full"
-                                        style={{
-                                            minHeight: '44px',
-                                            justifyContent: 'flex-start',
-                                            padding: '10px 14px',
-                                            background: 'rgba(255,255,255,0.04)',
-                                        }}
+                                        className="popup-row"
                                     >
-                                        <FaMapMarkerAlt color="var(--secondary)" size={14} />
-                                        <span>{area.name}</span>
+                                        <FaMapMarkerAlt size={14} aria-hidden="true" />
+                                        <span className="grow">{area.name}</span>
                                     </button>
                                 ))
                             )}
                         </div>
-                    </div>
                 )}
-            </div>
-        </div>
+        </Popup>
     );
 };
 

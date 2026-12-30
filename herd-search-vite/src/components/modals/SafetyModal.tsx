@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { FaTimes } from 'react-icons/fa';
+import { FaBan, FaFlag } from 'react-icons/fa';
+import Popup from '../Popup';
 import { apiPost } from '../../utils/apiClient';
 import { REPORT_REASONS } from '../../constants/reportReasons';
 
@@ -70,19 +71,25 @@ export default function SafetyModal({ target, initialView, sharedSquad, alreadyB
     const title = view === 'block' ? `Block ${target.name}?` : target.message ? 'Report message' : `Report ${target.name}`;
 
     return (
-        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={title} onClick={() => !busy && onClose()}>
-            <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ position: 'relative', textAlign: 'left', maxHeight: '90vh', overflowY: 'auto' }}>
-                <button
-                    type="button"
-                    aria-label="Close"
-                    disabled={busy}
-                    onClick={onClose}
-                    style={{ position: 'absolute', top: 6, right: 6, width: 44, height: 44, background: 'none', border: 'none', color: '#aaa', fontSize: '1.2rem', cursor: 'pointer' }}
-                >
-                    <FaTimes />
-                </button>
-                <h3 style={{ margin: '0 40px 1rem 0' }}>{title}</h3>
-
+        <Popup
+            icon={view === 'block' ? <FaBan /> : <FaFlag />}
+            tone="danger"
+            title={title}
+            onClose={onClose}
+            busy={busy}
+            footer={<>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Cancel</button>
+                {view === 'block' ? (
+                    <button type="button" className="btn btn-danger" disabled={busy} onClick={() => run(async () => { await block(); return `${target.name} is blocked.`; })}>
+                        {busy ? 'Blocking...' : 'Block'}
+                    </button>
+                ) : (
+                    <button type="button" className="btn btn-primary" disabled={busy || !reason} onClick={sendReport}>
+                        {busy ? 'Sending...' : 'Send report'}
+                    </button>
+                )}
+            </>}
+        >
                 {view === 'block' ? (
                     <>
                         <ul style={{ paddingLeft: '1.2rem', color: '#ccc', lineHeight: 1.6, marginTop: 0 }}>
@@ -103,7 +110,7 @@ export default function SafetyModal({ target, initialView, sharedSquad, alreadyB
                         <fieldset style={{ border: 'none', padding: 0, margin: '0 0 1rem' }}>
                             <legend style={{ color: '#aaa', fontSize: '0.9rem', marginBottom: 6 }}>What is wrong?</legend>
                             {Object.entries(REPORT_REASONS).map(([id, label]) => (
-                                <label key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, cursor: 'pointer' }}>
+                                <label key={id} className="popup-check">
                                     <input type="radio" name="report-reason" value={id} checked={reason === id} onChange={() => setReason(id)} />
                                     {label}
                                 </label>
@@ -120,7 +127,7 @@ export default function SafetyModal({ target, initialView, sharedSquad, alreadyB
                             style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'inherit' }}
                         />
                         {!alreadyBlocked && (
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' }}>
+                            <label className="popup-check">
                                 <input type="checkbox" checked={alsoBlock} onChange={(e) => setAlsoBlock(e.target.checked)} />
                                 Also block {target.name}
                             </label>
@@ -131,24 +138,11 @@ export default function SafetyModal({ target, initialView, sharedSquad, alreadyB
                 )}
 
                 {error && <p role="alert" style={{ color: '#ff6b7a' }}>{error}</p>}
-                <div style={{ display: 'flex', gap: 10, marginTop: '1rem' }}>
-                    <button type="button" className="btn btn-secondary" style={{ flex: 1, minHeight: 44 }} disabled={busy} onClick={onClose}>Cancel</button>
-                    {view === 'block' ? (
-                        <button type="button" className="btn btn-danger" style={{ flex: 1, minHeight: 44 }} disabled={busy} onClick={() => run(async () => { await block(); return `${target.name} is blocked.`; })}>
-                            {busy ? 'Blocking...' : 'Block'}
-                        </button>
-                    ) : (
-                        <button type="button" className="btn btn-primary" style={{ flex: 1, minHeight: 44, opacity: reason ? 1 : 0.5 }} disabled={busy || !reason} onClick={sendReport}>
-                            {busy ? 'Sending...' : 'Send report'}
-                        </button>
-                    )}
-                </div>
                 {view === 'block' && (
-                    <button type="button" onClick={() => setView('report')} disabled={busy} style={{ width: '100%', minHeight: 44, marginTop: 8, background: 'none', border: 'none', color: 'var(--secondary)', cursor: 'pointer' }}>
+                    <button type="button" onClick={() => setView('report')} disabled={busy} className="popup-link" style={{ width: '100%', color: 'var(--secondary)' }}>
                         Report {target.name} instead
                     </button>
                 )}
-            </div>
-        </div>
+        </Popup>
     );
 }

@@ -1,7 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import addFriendImg from './assets/addFriend.png';
-import inviteToSquadImg from './assets/inviteToSquad.png';
 import welcomeWaveImg from './assets/welcomeWave.png';
 import {
   FaMapMarkerAlt, FaCog, FaTrash, FaPencilAlt, FaMap, FaUserFriends, FaUser, FaTimes, FaGhost, FaComments, FaClock, FaChevronDown, FaCheckCircle, FaSync, FaChevronLeft, FaPlus, FaQrcode, FaCamera, FaStar, FaRegStar, FaTint, FaGem, FaUserPlus, FaFirstAid, FaCalendarAlt,
@@ -58,13 +56,15 @@ import { Html5Qrcode } from 'html5-qrcode';
 import ChatTab from './components/ChatTab';
 import SwipePill from './components/SwipePill';
 import GooglePlayButton from './components/GooglePlayButton';
+import Popup from './components/Popup';
+import RequestCard from './components/RequestCard';
+import NotificationBanner from './components/NotificationBanner';
 import SafetyModal, { type SafetyTarget } from './components/modals/SafetyModal';
 import BlockedPeople, { type BlockedPerson } from './components/BlockedPeople';
 import PersonaliseModal from './components/modals/PersonaliseModal';
 import { BASIC_COLORS, PREMIUM_COLORS, AVATAR_EFFECTS } from './constants/avatarConstants';
 import WrappedModal from './components/modals/WrappedModal';
 import ScheduleModal from './components/modals/ScheduleModal';
-import WhatsOnTab from './components/WhatsOn/WhatsOnTab';
 import ScheduleTab from './components/ScheduleTab';
 import BillingPage from './pages/BillingPage';
 import { increment } from 'firebase/firestore';
@@ -278,7 +278,7 @@ export default function App() {
   const [currentStatusInput, setCurrentStatusInput] = useState('');
   const [publicProfileCache, setPublicProfileCache] = useState<{ [uid: string]: any }>({});
   const [useSandboxStripe, setUseSandboxStripe] = useState(() => localStorage.getItem('useSandboxStripe') === 'true');
-  const [activeTab, setActiveTab] = useState<'map' | 'friends' | 'notifications' | 'profile' | 'chat' | 'billing' | 'whats-on' | 'schedule'>('map');
+  const [activeTab, setActiveTab] = useState<'map' | 'friends' | 'notifications' | 'profile' | 'chat' | 'billing' | 'schedule'>('map');
   const [tempCalibration, setTempCalibration] = useState<GPSBounds>({ north: 0, south: 0, east: 0, west: 0 });
   const [pickingLocationFor, setPickingLocationFor] = useState<'NW' | 'SE' | null>(null);
   const [showSplash, setShowSplash] = useState(true);
@@ -414,7 +414,6 @@ export default function App() {
 
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [scheduleViewingUser, setScheduleViewingUser] = useState<UserData | null>(null);
-  const [whatsOnInitialTab, setWhatsOnInitialTab] = useState<'programme' | 'schedule'>('programme');
   const [scheduleTabUser, setScheduleTabUser] = useState<UserData | null>(null);
 
   // QR Code Modal State
@@ -548,7 +547,6 @@ export default function App() {
   const [upgradesEnabled, setUpgradesEnabled] = useState(true);
   const [chatEnabled, setChatEnabled] = useState(true);
   const [chatHourlyLimit, setChatHourlyLimit] = useState<string>('10');
-  const [whatsOnEnabled, setWhatsOnEnabled] = useState(true);
   const [forceNoIcons, setForceNoIcons] = useState(false);
   const [isUpdatingGps, setIsUpdatingGps] = useState(false);
 
@@ -706,13 +704,11 @@ export default function App() {
       if (doc.exists()) {
         const data = doc.data();
         if (data.chatEnabled !== undefined) setChatEnabled(data.chatEnabled);
-        if (data.whatsOnEnabled !== undefined) setWhatsOnEnabled(data.whatsOnEnabled);
         if (data.forceNoIcons !== undefined) setForceNoIcons(data.forceNoIcons);
         if (data.activeOverlays !== undefined) setActiveOverlays(data.activeOverlays || {});
         setChatHourlyLimit(data.chatHourlyLimit || '10');
       } else {
         setChatEnabled(true);
-        setWhatsOnEnabled(true);
         setForceNoIcons(false);
         setActiveOverlays({});
         setChatHourlyLimit('10');
@@ -1043,8 +1039,8 @@ export default function App() {
     const purchaseIdParam = urlParams.get('purchase_id');
     const tabParam = urlParams.get('tab');
 
-    if (tabParam && ['map', 'friends', 'profile', 'chat', 'whats-on', 'schedule'].includes(tabParam)) {
-      setActiveTab(tabParam as 'map' | 'friends' | 'profile' | 'chat' | 'whats-on' | 'schedule');
+    if (tabParam && ['map', 'friends', 'profile', 'chat', 'schedule'].includes(tabParam)) {
+      setActiveTab(tabParam as 'map' | 'friends' | 'profile' | 'chat' | 'schedule');
       urlParams.delete('tab');
     }
 
@@ -1936,7 +1932,7 @@ export default function App() {
   const handleDeleteArea = async (areaId: string) => {
     if (areas === festival.builtInAreas) return showAlert(BUILT_IN_ZONES_MESSAGE);
     const areaName = areas.find(a => a.id === areaId)?.name || 'the selected area';
-    showConfirm(`Are you sure you want to delete "${areaName}" ? `, async () => {
+    showConfirm(`Are you sure you want to delete "${areaName}"?`, async () => {
       try {
         await deleteDoc(doc(db, 'areas', areaId));
         showAlert("Area deleted successfully.");
@@ -1944,7 +1940,7 @@ export default function App() {
         console.error("Error deleting area:", error);
         showAlert("Could not delete the area.");
       }
-    });
+    }, 'Delete');
   };
 
   const handleRenameArea = async () => {
@@ -2496,8 +2492,8 @@ export default function App() {
                     fontSize: '1rem',
                     padding: '12px'
                   }}
-                >Lets Go</button>
-                <div style={{ fontSize: '0.8rem', textAlign: 'center', color: 'var(--primary)' }}>{yesCount} votes</div>
+                >Let's Go</button>
+                <div style={{ fontSize: '0.8rem', textAlign: 'center', color: 'var(--primary)' }}>{yesCount} {yesCount === 1 ? 'vote' : 'votes'}</div>
               </div>
 
               {/* No Button */}
@@ -2514,8 +2510,8 @@ export default function App() {
                     fontSize: '1rem',
                     padding: '12px'
                   }}
-                >F*** That</button>
-                <div style={{ fontSize: '0.8rem', textAlign: 'center', color: 'var(--error)' }}>{noCount} votes</div>
+                >Nope</button>
+                <div style={{ fontSize: '0.8rem', textAlign: 'center', color: 'var(--error)' }}>{noCount} {noCount === 1 ? 'vote' : 'votes'}</div>
               </div>
             </div>
 
@@ -2546,11 +2542,11 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'center', gap: '30px', marginBottom: '16px' }}>
               <div style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: 'var(--primary)' }}>{yesCount}</div>
-                <div style={{ fontSize: '0.8rem', color: '#aaa' }}>Lets Go</div>
+                <div style={{ fontSize: '0.8rem', color: '#aaa' }}>Let's Go</div>
               </div>
               <div style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: 'var(--error)' }}>{noCount}</div>
-                <div style={{ fontSize: '0.8rem', color: '#aaa' }}>No</div>
+                <div style={{ fontSize: '0.8rem', color: '#aaa' }}>Nope</div>
               </div>
             </div>
 
@@ -2729,7 +2725,8 @@ export default function App() {
     setActiveModal(null);
     showConfirm(
       `Are you sure you want to kick '${member.displayName}' from the squad?`,
-      () => handleKickMemberConfirmed(member)
+      () => handleKickMemberConfirmed(member),
+      'Kick'
     );
   };
 
@@ -2755,7 +2752,8 @@ export default function App() {
       userData?.squadOwnerId === userData?.uid
         ? `Disband your squad? All ${myChildren.length ? 'other grown-ups' : 'members'} will move to their own solo squads.${myChildren.length ? ' Your child accounts stay with you.' : ''}`
         : "Are you sure you want to leave the squad?",
-      handleLeaveSquadConfirmed
+      handleLeaveSquadConfirmed,
+      userData?.squadOwnerId === userData?.uid ? 'Disband' : 'Leave'
     );
   };
 
@@ -2979,6 +2977,20 @@ export default function App() {
     }
     */
   }, [friendsData, userData, currentUser]);
+
+  // When the leader's plan ends, everyone leaves their squad. The server checks, this only asks it to look straight away.
+  const squadLeader = !squadData ? null : squadData.ownerId === userData?.uid ? userData : friendsData.find((f) => f.uid === squadData.ownerId);
+  const leaderPlanEnds = squadLeader && ((squadLeader.tier && squadLeader.tier !== 'free') || squadData!.members?.length > 1) ? squadLeader.subscriptionExpiry : null;
+  const iLeadSquad = Boolean(squadData) && squadData?.ownerId === userData?.uid;
+  useEffect(() => {
+    if (!leaderPlanEnds) return;
+    const timer = setTimeout(async () => {
+      if (leaderPlanEnds > Date.now()) return; // more than 24 days away
+      const result = await apiPost<{ ended: boolean; removed: number }>('/api/squad-actions', { action: 'endFinishedPlan' }).catch(console.error);
+      if (result?.ended && iLeadSquad) showAlert(`Your plan has ended${result.removed > 0 ? ', so your squad is now empty' : ''}. You can pick any plan in Profile.`);
+    }, Math.min(Math.max(leaderPlanEnds - Date.now(), 0) + 1500, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [leaderPlanEnds, iLeadSquad]);
 
   // --- Web Push Notifications (iOS Safari Home Screen + Chrome PWA safe) ---
   useEffect(() => {
@@ -3858,7 +3870,7 @@ export default function App() {
         <div className="logo-container">
           <img src="/logo-main.png" alt="Herd Search Logo" className="logo-image" />
           <Link to="/about" className="logo" style={{ textDecoration: 'none', color: 'inherit' }}>
-            {activeTab === 'profile' ? 'Profile' : activeTab === 'whats-on' ? "What's On" : 'Herd Search'}
+            {activeTab === 'profile' ? 'Profile' : 'Herd Search'}
           </Link>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
@@ -3965,11 +3977,54 @@ export default function App() {
     );
   };
 
+  /** Name, picture and block button for someone waiting for an answer */
+  const whoAsked = (uid: string) => {
+    const profile = publicProfileCache[uid];
+    const name = getDisplayNameByUid(uid);
+    return {
+      name: name === uid ? 'Someone' : name,
+      photoURL: profile && typeof profile === 'object' ? profile.photoURL : null,
+      onBlock: () => openSafety('block', { uid, name: safeName(uid) }),
+    };
+  };
+
+  /** A friend request, joined with the squad invite that was sent along with it */
+  const renderFriendRequest = (req: any, answered?: () => void) => {
+    const squadInvite = incomingSquadInvites.find(inv => inv.id === req.linkedSquadInviteId || (inv.from === req.from && inv.linkedFriendRequestId === req.id));
+    return (
+      <RequestCard
+        key={req.id}
+        {...whoAsked(req.from)}
+        text={squadInvite ? 'Wants to be friends, and invites you to their squad' : 'Wants to be your friend'}
+        acceptLabel={squadInvite ? 'Accept both' : 'Accept'}
+        onAccept={() => {
+          if (squadInvite) handleAcceptLinkedRequest(req, squadInvite);
+          else handleAcceptFriendRequest(req);
+          answered?.();
+        }}
+        onDecline={() => {
+          if (squadInvite) handleDeclineLinkedRequest(req, squadInvite);
+          else handleDeclineFriendRequest(req);
+          answered?.();
+        }}
+      />
+    );
+  };
+
   const renderContent = () => {
     if (activeTab === 'map') {
       return (
         <>
           {renderHeader()}
+
+          {currentUser && userData && (
+            <NotificationBanner
+              uid={currentUser.uid}
+              prefs={userData.notificationPrefs}
+              onMessage={showAlert}
+              onNeedsInstall={() => setShowNotificationPrompt(true)}
+            />
+          )}
 
           {/* Zones Loading Error Banner */}
           {zonesLoadError && (
@@ -4039,11 +4094,12 @@ export default function App() {
               zIndex: 999,
               width: '90%',
               maxWidth: '400px',
-              backgroundColor: 'rgba(30,30,30,0.95)',
-              border: '1px solid var(--primary)',
-              borderRadius: '12px',
-              padding: '12px',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+              boxSizing: 'border-box',
+              background: '#262230',
+              border: '1px solid rgba(187, 134, 252, 0.5)',
+              borderRadius: '20px',
+              padding: '16px',
+              boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
               display: 'flex',
               flexDirection: 'column',
               gap: '8px',
@@ -5643,70 +5699,27 @@ export default function App() {
           {(incomingFriendRequests.length > 0 || incomingSquadInvites.length > 0 || incomingSquadJoinRequests.length > 0) && (
             <>
               <h2 className="section-title">Requests</h2>
-              {/* Incoming Friend Requests (and Linked Friend + Squad Requests) */}
-              {incomingFriendRequests.map(req => {
-                const linkedSquadInvite = incomingSquadInvites.find(inv => inv.id === req.linkedSquadInviteId || (inv.from === req.from && inv.linkedFriendRequestId === req.id));
-                if (linkedSquadInvite) {
-                  return (
-                    <div key={req.id} className="card" style={{ borderLeft: '4px solid #03dac6', background: 'rgba(3,218,198,0.06)', flexDirection: 'column', alignItems: 'stretch' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <div>
-                          <strong>{getDisplayNameByUid(req.from)}</strong>
-                          <div style={{ fontSize: '0.8rem', color: '#03dac6', fontWeight: 'bold', marginTop: '2px' }}>
-                            Friend & Squad Request 👥🛡️
-                          </div>
-                          <div style={{ fontSize: '0.75rem', color: '#aaa', marginTop: '2px' }}>
-                            Friend request pending • Squad invite pending
-                          </div>
-                          <button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button onClick={() => handleAcceptLinkedRequest(req, linkedSquadInvite)} className="btn btn-primary" style={{ flex: 1, padding: '6px 12px', fontSize: '0.8rem', fontWeight: 'bold' }}>Accept Both</button>
-                        <button onClick={() => handleDeclineLinkedRequest(req, linkedSquadInvite)} className="btn btn-danger" style={{ flex: 1, padding: '6px 12px', fontSize: '0.8rem' }}>Decline</button>
-                      </div>
-                    </div>
-                  );
-                }
-                return (
-                  <div key={req.id} className="card">
-                    <div>
-                      <strong>{getDisplayNameByUid(req.from)}</strong> wants to be friends.
-                      <br /><button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <button onClick={() => handleAcceptFriendRequest(req)} className="btn btn-primary" style={{ padding: '4px 8px' }}>✔</button>
-                      <button onClick={() => handleDeclineFriendRequest(req)} className="btn btn-danger" style={{ padding: '4px 8px' }}>✘</button>
-                    </div>
-                  </div>
-                );
-              })}
-              {/* Incoming Squad Join Requests */}
-              {incomingSquadJoinRequests.map(req => (
-                <div key={req.id} className="card" style={{ borderLeft: '4px solid var(--secondary)' }}>
-                  <div>
-                    <strong>{getDisplayNameByUid(req.from)}</strong> wants to join your squad.
-                    <br /><button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <button onClick={() => handleAcceptSquadJoinRequest(req)} className="btn btn-primary" style={{ padding: '4px 8px' }}>✔</button>
-                    <button onClick={() => handleDeclineSquadJoinRequest(req)} className="btn btn-danger" style={{ padding: '4px 8px' }}>✘</button>
-                  </div>
-                </div>
-              ))}
-              {/* Incoming Squad Invites (Unlinked) */}
-              {incomingSquadInvites.filter(inv => !inv.linkedFriendRequestId && !incomingFriendRequests.some(r => r.linkedSquadInviteId === inv.id)).map(invite => (
-                <div key={invite.id} className="card">
-                  <div>
-                    <strong>{getDisplayNameByUid(invite.from)}</strong> invited you to their squad.
-                    <br /><button type="button" onClick={() => openSafety('block', { uid: invite.from, name: safeName(invite.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer' }}>Block or report</button>
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <button onClick={() => handleAcceptSquadInvite(invite)} className="btn btn-primary" style={{ padding: '4px 8px' }}>✔</button>
-                    <button onClick={() => handleDeclineSquadInvite(invite)} className="btn btn-danger" style={{ padding: '4px 8px' }}>✘</button>
-                  </div>
-                </div>
-              ))}
+              <div className="popup-list" style={{ marginBottom: '1.5rem' }}>
+                {incomingFriendRequests.map(req => renderFriendRequest(req))}
+                {incomingSquadJoinRequests.map(req => (
+                  <RequestCard
+                    key={req.id}
+                    {...whoAsked(req.from)}
+                    text="Wants to join your squad"
+                    onAccept={() => handleAcceptSquadJoinRequest(req)}
+                    onDecline={() => handleDeclineSquadJoinRequest(req)}
+                  />
+                ))}
+                {incomingSquadInvites.filter(inv => !inv.linkedFriendRequestId && !incomingFriendRequests.some(r => r.linkedSquadInviteId === inv.id)).map(invite => (
+                  <RequestCard
+                    key={invite.id}
+                    {...whoAsked(invite.from)}
+                    text="Invites you to their squad"
+                    onAccept={() => handleAcceptSquadInvite(invite)}
+                    onDecline={() => handleDeclineSquadInvite(invite)}
+                  />
+                ))}
+              </div>
             </>
           )}
 
@@ -7228,31 +7241,6 @@ export default function App() {
       );
     }
 
-    if (activeTab === 'whats-on') {
-      const squadMembers = (squadData?.members) || [userData?.uid, ...(friendsData.filter((f: any) => f.squadId === userData?.squadId).map((f: any) => f.uid))].filter(Boolean);
-      const tier = hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free';
-      const hasWhatsOnAccess = tier !== 'free' || (userData?.squadId && squadMembers.length > 1);
-
-      if (!whatsOnEnabled || !hasWhatsOnAccess) {
-        setTimeout(() => setActiveTab('map'), 0);
-        return null;
-      }
-
-      return (
-        <>
-          {renderHeader()}
-          <WhatsOnTab
-            key={`${whatsOnInitialTab}-${festivalId}`}
-            festivalId={festivalId}
-            userData={userData}
-            showAlert={showAlert}
-            showConfirm={showConfirm}
-            initialSubTab={whatsOnInitialTab}
-          />
-        </>
-      );
-    }
-
     if (activeTab === 'schedule') {
       const squadMembers = (squadData?.members) || [userData?.uid, ...(friendsData.filter((f: any) => f.squadId === userData?.squadId).map((f: any) => f.uid))].filter(Boolean);
       const squadMembersData = squadMembers.map((uid: string) => {
@@ -7499,26 +7487,6 @@ export default function App() {
           )}
         </button>
 
-        {(() => {
-          if (!whatsOnEnabled) return null;
-          const squadMembers = (squadData?.members) || [userData?.uid, ...(friendsData.filter((f: any) => f.squadId === userData?.squadId).map((f: any) => f.uid))].filter(Boolean);
-          const tier = hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free';
-          const hasWhatsOnAccess = tier !== 'free' || (userData?.squadId && squadMembers.length > 1);
-
-          if (hasWhatsOnAccess) {
-            return (
-              <button className={`nav-item ${activeTab === 'whats-on' ? 'active' : ''}`} onClick={() => {
-                setWhatsOnInitialTab('programme');
-                setActiveTab('whats-on');
-              }}>
-                <FaClock />
-                <span>What's On</span>
-              </button>
-            );
-          }
-          return null;
-        })()}
-
         <button className={`nav-item ${activeTab === 'schedule' ? 'active' : ''}`} onClick={() => {
           setScheduleTabUser(null);
           setActiveTab('schedule');
@@ -7539,15 +7507,16 @@ export default function App() {
       {/* Modals */}
       {selectedMember && (
         <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Member profile" onClick={() => { setSelectedMember(null); setActiveModal(null); }}>
-          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ position: 'relative', padding: '2rem' }}>
+          <div className="modal-content popup" onClick={e => e.stopPropagation()}>
             <button
               type="button"
+              className="popup-close"
               aria-label="Close member profile"
               onClick={() => { setSelectedMember(null); setActiveModal(null); }}
-              style={{ position: 'absolute', top: '10px', right: '10px', width: '44px', height: '44px', borderRadius: '50%', background: 'rgba(255,255,255,0.06)', border: 'none', color: '#ccc', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             >
-              <FaTimes size={16} />
+              <FaTimes size={15} />
             </button>
+            <div className="popup-body" style={{ padding: '1.75rem 1.35rem 1.35rem' }}>
 
             <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
               <div
@@ -7997,7 +7966,7 @@ export default function App() {
                 );
               })()}
 
-              <div style={{ marginTop: '1.5rem', paddingTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+              <div className="popup-stack" style={{ width: '100%', marginTop: '1.25rem', paddingTop: '1.25rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
                 {/* Kick from Squad */}
                 {getSquadLeaderUid() === userData?.uid && selectedMember.squadId === userData?.squadId && selectedMember.uid !== userData?.uid && !selectedMember.isChild && (
                   <button onClick={() => handleKickMember(selectedMember)} className="btn btn-danger w-full">Kick from Squad</button>
@@ -8032,10 +8001,9 @@ export default function App() {
                           console.error(e);
                           showAlert("Failed to remove friend.");
                         }
-                      });
+                      }, 'Remove');
                     }}
-                    className="btn w-full"
-                    style={{ background: 'transparent', border: '1px solid rgba(255, 71, 87, 0.35)', color: '#ff6b7a', marginTop: '0.5rem', minHeight: '44px' }}
+                    className="btn btn-danger w-full"
                   >
                     Remove Friend
                   </button>
@@ -8043,7 +8011,7 @@ export default function App() {
 
                 {/* Report or block */}
                 {selectedMember.uid !== userData?.uid && !selectedMember.isChild && (
-                  <div style={{ display: 'flex', gap: '10px', margin: '0.5rem 0' }}>
+                  <div style={{ display: 'flex', gap: '10px' }}>
                     {(['report', 'block'] as const).map(view => (
                       <button
                         key={view}
@@ -8068,6 +8036,7 @@ export default function App() {
                   </button>
                 )}
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -8100,7 +8069,6 @@ export default function App() {
           upgradesEnabled={upgradesEnabled}
           chatEnabled={chatEnabled}
           chatHourlyLimit={chatHourlyLimit}
-          whatsOnEnabled={whatsOnEnabled}
           forceNoIcons={forceNoIcons}
           gpsRefreshInterval={gpsRefreshInterval}
           isDevMode={isDevMode}
@@ -8130,15 +8098,6 @@ export default function App() {
             } catch (e) {
               console.error(e);
               showAlert('Failed to save Chat limit.');
-            }
-          }}
-          onToggleWhatsOnEnabled={async (val) => {
-            setWhatsOnEnabled(val);
-            try {
-              await setDoc(doc(db, 'config', 'features'), { whatsOnEnabled: val }, { merge: true });
-            } catch (e) {
-              console.error(e);
-              showAlert("Failed to save What's On setting.");
             }
           }}
           onToggleForceNoIcons={async (val) => {
@@ -8180,7 +8139,7 @@ export default function App() {
             try {
               await updateDoc(getUserDocRef(currentUser.uid), {
                 tier: newTier,
-                subscriptionExpiry: newTier === 'free' ? null : Date.now() + 30 * 24 * 60 * 60 * 1000,
+                subscriptionExpiry: Date.now() + (newTier === 'free' ? 0 : 30 * 24 * 60 * 60 * 1000),
                 isPaymentPending: false,
                 lastOverrideTime: Date.now(),
               });
@@ -8334,409 +8293,172 @@ export default function App() {
       )}
 
 
-      {
-        activeModal === 'limitReached' && (
-          <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-            <div className="modal-content" onClick={e => e.stopPropagation()}>
-              <h3 className="modal-header">Squad Limit Reached 🛑</h3>
-              <p className="text-center" style={{ marginBottom: '1.5rem' }}>
-                You have reached the limit of your <strong>{hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free'}</strong> plan.
-                <br />
-                Upgrade to invite more users!
-              </p>
-              <div className="modal-actions">
-                <button onClick={() => setActiveModal(null)} className="btn btn-secondary">Okay</button>
-                <button onClick={() => navigate('/upgrade')} className="btn btn-primary" style={{ background: 'linear-gradient(45deg, var(--primary), var(--secondary))' }}>Upgrade Plan ⚡</button>
-              </div>
-            </div>
+      {activeModal === 'limitReached' && (
+        <Popup
+          centered
+          icon={<FaUserFriends />}
+          title="Your squad is full"
+          subtitle={<>You have used every space on your <strong>{hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free'}</strong> plan. Upgrade to invite more people.</>}
+          onClose={() => setActiveModal(null)}
+          footer={<>
+            <button type="button" onClick={() => setActiveModal(null)} className="btn btn-secondary">Not now</button>
+            <button type="button" onClick={() => navigate('/upgrade')} className="btn btn-primary">Upgrade</button>
+          </>}
+        />
+      )}
+
+      {activeModal === 'welcome' && (
+        <Popup
+          centered
+          title="Welcome to Herd Search!"
+          subtitle="Track your friends, create a squad, and never get lost at the festival again."
+        >
+          <img src={welcomeWaveImg} alt="" style={{ display: 'block', width: '120px', margin: '0 auto 1.25rem' }} />
+          <div className="popup-stack">
+            <button type="button" onClick={() => setActiveModal('addFriend')} className="btn btn-primary">Add a friend to start</button>
+            <button type="button" onClick={() => setActiveModal(null)} className="btn btn-secondary">I'll do it later</button>
           </div>
-        )
-      }
+        </Popup>
+      )}
 
-      {
-        activeModal === 'updateStatus' && (
-          <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-            <div className="modal-content" onClick={e => e.stopPropagation()}>
-              <h3 className="modal-header">Update Status</h3>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <input
-                  type="text"
-                  id="statusInputModal"
-                  placeholder="What's happening?"
-                  className="input-field"
-                  value={currentStatusInput}
-                  onChange={(e) => setCurrentStatusInput(e.target.value)}
-                  autoFocus
-                  onKeyDown={async (e) => {
-                    if (e.key === 'Enter') {
-                      const val = (e.target as HTMLInputElement).value;
-                      try {
-                        await updateDoc(getUserDocRef(currentUser!.uid), {
-                          statusMessage: val,
-                          statusTimestamp: Date.now()
-                        });
-                        setActiveModal(null);
-                        showAlert("Status updated!");
-                      } catch (err) { console.error(err); showAlert("Error updating status. Check permissions/keys."); }
-                    }
-                  }}
-                  style={{ height: '44px', boxSizing: 'border-box' }}
-                />
-                <button onClick={async () => {
-                  const val = currentStatusInput;
-                  try {
-                    await updateDoc(getUserDocRef(currentUser!.uid), {
-                      statusMessage: val,
-                      statusTimestamp: Date.now()
-                    });
-                    setActiveModal(null);
-                    showAlert("Status updated!");
-                  } catch (e) { console.error(e); showAlert("Error updating status. Check permissions/keys."); }
-                }} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 16px', height: '44px', boxSizing: 'border-box' }}>➜</button>
-              </div>
-              <div className="modal-actions">
-                <button onClick={() => setActiveModal(null)} className="btn btn-secondary">Close</button>
-              </div>
-            </div>
-          </div>
-        )
-      }
-
-
-
-      {
-        activeModal === 'welcome' && (
-          <div className="modal-overlay">
-            <div className="modal-content" style={{ textAlign: 'center' }}>
-              <img src={welcomeWaveImg} alt="Welcome" style={{ width: '120px', marginBottom: '1rem' }} />
-              <h2 className="modal-header">Welcome to Herd Search!</h2>
-              <p>Track your friends, create a squad, and never get lost at the festival again.</p>
-              <div className="modal-actions" style={{ flexDirection: 'column', gap: '8px' }}>
-                <button onClick={() => { setActiveModal('addFriend'); }} className="btn btn-primary w-full">Add a Friend to Start</button>
-                <button onClick={() => { setActiveModal(null); }} className="btn btn-secondary w-full">I'll do it later</button>
-              </div>
-            </div>
-          </div>
-        )
-      }
-
-      {
-        activeModal === 'friendRequests' && (
-          <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-            <div className="modal-content" onClick={e => e.stopPropagation()} style={{ position: 'relative', padding: '2rem' }}>
-              <button
-                onClick={() => setActiveModal(null)}
-                style={{ position: 'absolute', top: '15px', right: '15px', background: 'none', border: 'none', color: '#888', cursor: 'pointer', fontSize: '1.2rem' }}
-              >
-                <FaTimes />
-              </button>
-
-              <h3 className="modal-header" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>New Friend Requests! 👥</h3>
-
-              {incomingFriendRequests.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2rem', color: '#888' }}>
-                  <FaUserFriends size={48} style={{ marginBottom: '1rem', opacity: 0.2 }} />
-                  <p>No new requests.</p>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {incomingFriendRequests.map(req => {
-                    const friendProfile = publicProfileCache[req.from];
-                    const displayName = getDisplayNameByUid(req.from);
-                    const photoURL = (friendProfile && typeof friendProfile === 'object') ? friendProfile.photoURL : null;
-                    const linkedSquadInvite = incomingSquadInvites.find(inv => inv.id === req.linkedSquadInviteId || (inv.from === req.from && inv.linkedFriendRequestId === req.id));
-
-                    return (
-                      <div key={req.id} className="card" style={{ flexDirection: 'column', alignItems: 'stretch', padding: '16px', background: 'rgba(255,255,255,0.03)', border: linkedSquadInvite ? '1px solid #03dac6' : '1px solid rgba(255,255,255,0.05)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
-                          <div style={{
-                            width: '44px',
-                            height: '44px',
-                            borderRadius: '50%',
-                            overflow: 'hidden',
-                            border: '2px solid var(--primary)',
-                            background: '#222',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0
-                          }}>
-                            <Avatar photoURL={photoURL} name={displayName} alt="Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                          </div>
-                          <div style={{ flex: 1 }}>
-                            <strong style={{ fontSize: '1rem', display: 'block' }}>{displayName === req.from ? 'Someone' : displayName}</strong>
-                            <span style={{ fontSize: '0.8rem', color: linkedSquadInvite ? '#03dac6' : '#888', fontWeight: linkedSquadInvite ? 'bold' : 'normal' }}>
-                              {linkedSquadInvite ? 'Friend Request & Squad Invite 👥🛡️' : 'wants to be friends.'}
-                            </span>
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', gap: '10px' }}>
-                          <button
-                            className="btn btn-primary"
-                            style={{ flex: 1, height: '40px', fontWeight: 'bold' }}
-                            onClick={() => {
-                              if (linkedSquadInvite) {
-                                handleAcceptLinkedRequest(req, linkedSquadInvite);
-                              } else {
-                                handleAcceptFriendRequest(req);
-                              }
-                              if (incomingFriendRequests.length <= 1) setActiveModal(null);
-                            }}
-                          >
-                            {linkedSquadInvite ? 'Accept Both' : 'Accept'}
-                          </button>
-                          <button
-                            className="btn"
-                            style={{
-                              flex: 1,
-                              height: '40px',
-                              background: 'rgba(255, 71, 87, 0.1)',
-                              color: '#ff4757',
-                              border: '1px solid rgba(255, 71, 87, 0.2)',
-                              fontWeight: '600'
-                            }}
-                            onClick={() => {
-                              if (linkedSquadInvite) {
-                                handleDeclineLinkedRequest(req, linkedSquadInvite);
-                              } else {
-                                handleDeclineFriendRequest(req);
-                              }
-                              if (incomingFriendRequests.length <= 1) setActiveModal(null);
-                            }}
-                          >
-                            Decline
-                          </button>
-                        </div>
-                        <button type="button" onClick={() => openSafety('block', { uid: req.from, name: safeName(req.from) })} style={{ background: 'none', border: 'none', color: '#999', fontSize: '0.8rem', textDecoration: 'underline', minHeight: '36px', padding: 0, cursor: 'pointer', marginTop: '8px' }}>Block or report</button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="modal-actions" style={{ marginTop: '1.5rem', paddingTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
-                <button
-                  onClick={() => {
-                    // Snooze for 1 hour
-                    localStorage.setItem('friendReqSnoozeTime', Date.now().toString());
-                    localStorage.setItem('friendReqSnoozeCount', incomingFriendRequests.length.toString());
-                    setActiveModal(null);
-                  }}
-                  className="btn w-full"
-                  style={{
-                    background: 'rgba(255,255,255,0.05)',
-                    color: '#aaa',
-                    height: '48px',
-                    fontSize: '0.9rem',
-                    border: '1px solid #333'
-                  }}
-                >
-                  Close (Decide Later)
-                </button>
-              </div>
-            </div>
-          </div>
-        )
-      }
-
-
-
-      {
-        activeModal === 'checkIn' && (
-          <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-            <div className="modal-content" onClick={e => e.stopPropagation()}>
-              <h3 className="modal-header">Select Location</h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '300px', overflowY: 'auto' }}>
-                {areas.map(area => (
-                  <div key={area.id} className="card" onClick={() => handleManualCheckIn(area)} style={{ cursor: 'pointer' }}>
-                    {area.name}
-                  </div>
-                ))}
-              </div>
-              <div className="modal-actions">
-                <button onClick={() => setActiveModal(null)} className="btn btn-secondary">Cancel</button>
-              </div>
-            </div>
-          </div>
-        )
-      }
-
-      {
-        activeModal === 'locations' && (
-          <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-            <div className="modal-content" onClick={e => e.stopPropagation()}>
-              <h3 className="modal-header">Locations</h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '300px', overflowY: 'auto' }}>
-                {areas.map(area => (
-                  <div key={area.id} className="card" style={{ justifyContent: 'space-between' }}>
-                    <span>{area.name}</span>
-                    <div style={{ display: 'flex', gap: '4px' }}>
-                      <button onClick={() => { setRenamingArea(area); setNewAreaName(area.name); setActiveModal('renameArea') }} className="icon-button"><FaPencilAlt /></button>
-                      <button onClick={() => handleDeleteArea(area.id)} className="icon-button" style={{ color: 'var(--error)' }}><FaTrash /></button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="modal-actions">
-                <button onClick={() => { setActiveModal(null); setIsDevMode(true) }} className="btn btn-primary">Add New</button>
-                <button onClick={() => setActiveModal(null)} className="btn btn-secondary">Close</button>
-              </div>
-            </div>
-          </div>
-        )
-      }
-
-      {
-        activeModal === 'areaName' && (
-          <div className="modal-overlay">
-            <div className="modal-content">
-              <h3 className="modal-header">Name Area</h3>
-              <input value={areaName} onChange={e => setAreaName(e.target.value)} className="input-field" autoFocus />
-              <div className="modal-actions">
-                <button onClick={cancelDrawing} className="btn btn-secondary">Cancel</button>
-                <button onClick={handleSaveArea} className="btn btn-primary">Save</button>
-              </div>
-            </div>
-          </div>
-        )
-      }
-
-      {
-        activeModal === 'renameArea' && (
-          <div className="modal-overlay">
-            <div className="modal-content">
-              <h3 className="modal-header">Rename Area</h3>
-              <input value={newAreaName} onChange={e => setNewAreaName(e.target.value)} className="input-field" autoFocus />
-              <div className="modal-actions">
-                <button onClick={() => setActiveModal('locations')} className="btn btn-secondary">Cancel</button>
-                <button onClick={handleRenameArea} className="btn btn-primary">Save</button>
-              </div>
-            </div>
-          </div>
-        )
-      }
-
-      {activeModal === 'inviteToSquad' && (
-        <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ position: 'relative', padding: '2rem' }}>
+      {activeModal === 'friendRequests' && (
+        <Popup
+          icon={<FaUserPlus />}
+          title={incomingFriendRequests.length > 1 ? `${incomingFriendRequests.length} friend requests` : 'New friend request'}
+          subtitle="Only accept people you know."
+          onClose={() => setActiveModal(null)}
+          footer={
             <button
-              onClick={() => setActiveModal(null)}
-              style={{ position: 'absolute', top: '15px', right: '15px', background: 'none', border: 'none', color: '#888', cursor: 'pointer', fontSize: '1.2rem' }}
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                // Snooze for 1 hour
+                localStorage.setItem('friendReqSnoozeTime', Date.now().toString());
+                localStorage.setItem('friendReqSnoozeCount', incomingFriendRequests.length.toString());
+                setActiveModal(null);
+              }}
             >
-              <FaTimes />
+              Decide later
             </button>
+          }
+        >
+          <div className="popup-list">
+            {incomingFriendRequests.length === 0 && <p className="popup-empty">No new requests.</p>}
+            {incomingFriendRequests.map(req => renderFriendRequest(req, () => { if (incomingFriendRequests.length <= 1) setActiveModal(null); }))}
+          </div>
+        </Popup>
+      )}
 
-            <h3 className="modal-header" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>Invite to Squad</h3>
+      {activeModal === 'checkIn' && (
+        <Popup icon={<FaMapMarkerAlt />} title="Where are you?" subtitle="Pick a place to check in." onClose={() => setActiveModal(null)}>
+          <div className="popup-list">
+            {areas.map(area => (
+              <button key={area.id} type="button" className="popup-row" onClick={() => handleManualCheckIn(area)}>
+                <FaMapMarkerAlt aria-hidden="true" />
+                <span className="grow">{area.name}</span>
+              </button>
+            ))}
+          </div>
+        </Popup>
+      )}
 
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.5rem' }}>
-              <img src={inviteToSquadImg} alt="Invite" style={{ width: '80px', height: 'auto' }} />
-            </div>
+      {activeModal === 'locations' && (
+        <Popup
+          icon={<FaMapMarkerAlt />}
+          title="Locations"
+          onClose={() => setActiveModal(null)}
+          footer={<button type="button" onClick={() => { setActiveModal(null); setIsDevMode(true) }} className="btn btn-primary">Add new</button>}
+        >
+          <div className="popup-list">
+            {areas.map(area => (
+              <div key={area.id} className="popup-row">
+                <span className="grow">{area.name}</span>
+                <button type="button" aria-label={`Rename ${area.name}`} onClick={() => { setRenamingArea(area); setNewAreaName(area.name); setActiveModal('renameArea') }} className="icon-button"><FaPencilAlt /></button>
+                <button type="button" aria-label={`Delete ${area.name}`} onClick={() => handleDeleteArea(area.id)} className="icon-button" style={{ color: 'var(--error)' }}><FaTrash /></button>
+              </div>
+            ))}
+          </div>
+        </Popup>
+      )}
 
-            {userData?.squadId && getSquadLeaderUid() === userData?.uid && (
-              <div>
-                {/* Spots Indicator */}
-                {(() => {
-                  const tier = hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free';
-                  const limit = TIER_LIMITS[tier];
-                  const currentCount = [userData, ...friendsData].filter((u: any) => u.squadId === userData?.squadId).length - 1;
-                  const pendingCount = outgoingSquadInvites.filter(inv => inv.from === currentUser.uid).length;
-                  const spotsLeft = Math.max(0, limit - (currentCount + pendingCount));
+      {activeModal === 'areaName' && (
+        <Popup
+          icon={<FaPencilAlt />}
+          title="Name this area"
+          footer={<>
+            <button type="button" onClick={cancelDrawing} className="btn btn-secondary">Cancel</button>
+            <button type="button" onClick={handleSaveArea} className="btn btn-primary">Save</button>
+          </>}
+        >
+          <input aria-label="Area name" value={areaName} onChange={e => setAreaName(e.target.value)} className="input-field" autoFocus />
+        </Popup>
+      )}
 
-                  if (spotsLeft === 0) {
-                    return (
-                      <div style={{ textAlign: 'center', padding: '1.25rem', background: 'rgba(255,255,255,0.03)', borderRadius: '12px', marginBottom: '1.5rem', border: '1px solid rgba(255,255,255,0.1)' }}>
-                        <p style={{ fontSize: '0.95rem', margin: '0 0 12px 0', color: '#fff' }}>You have 0 spots left.</p>
-                        <button onClick={() => navigate('/upgrade')} className="btn btn-primary w-full" style={{ background: 'linear-gradient(45deg, var(--primary), var(--secondary))', border: 'none', color: 'black', fontWeight: 'bold' }}>Upgrade Plan ⚡</button>
-                      </div>
-                    )
-                  } else {
-                    return (
-                      <div style={{ marginBottom: '1.5rem', padding: '1rem', background: 'rgba(255,255,255,0.03)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span style={{ fontSize: '0.9rem', color: '#888' }}>Spots Available</span>
-                          <span style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--primary)' }}>{spotsLeft}</span>
-                        </div>
-                        <div style={{ height: '4px', background: 'rgba(255,255,255,0.1)', borderRadius: '2px', marginTop: '8px', overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${(spotsLeft / limit) * 100}%`, background: 'var(--primary)', transition: 'width 0.3s ease' }} />
-                        </div>
-                        <p style={{ fontSize: '0.75rem', color: '#666', marginTop: '8px', marginBottom: 0 }}>(Pending invites reserve a spot)</p>
-                      </div>
-                    )
-                  }
-                })()}
+      {activeModal === 'renameArea' && (
+        <Popup
+          icon={<FaPencilAlt />}
+          title="Rename area"
+          footer={<>
+            <button type="button" onClick={() => setActiveModal('locations')} className="btn btn-secondary">Cancel</button>
+            <button type="button" onClick={handleRenameArea} className="btn btn-primary">Save</button>
+          </>}
+        >
+          <input aria-label="Area name" value={newAreaName} onChange={e => setNewAreaName(e.target.value)} className="input-field" autoFocus />
+        </Popup>
+      )}
 
-                <h4 style={{ fontSize: '0.9rem', color: '#888', marginBottom: '1rem', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Invite Friends</h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '40vh', overflowY: 'auto', paddingRight: '5px' }} className="custom-scrollbar">
-                  {friendsData.filter((f: any) => f.squadId !== userData.squadId).length === 0 && (
-                    <div style={{ textAlign: 'center', padding: '2rem 0', color: '#666' }}>
-                      <p style={{ margin: 0 }}>No available friends to invite.</p>
+      {activeModal === 'inviteToSquad' && (() => {
+        const tier = hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free';
+        const limit = TIER_LIMITS[tier];
+        const currentCount = [userData, ...friendsData].filter((u: any) => u.squadId === userData?.squadId).length - 1;
+        const pendingCount = outgoingSquadInvites.filter(inv => inv.from === currentUser?.uid).length;
+        const spotsLeft = Math.max(0, limit - (currentCount + pendingCount));
+        const isLeader = Boolean(userData?.squadId) && getSquadLeaderUid() === userData?.uid;
+        const invitedTo = (uid: string) => outgoingSquadInvites.some(inv => inv.to === uid);
+        const friendsToInvite = friendsData
+          .filter((f: any) => f.squadId !== userData?.squadId)
+          .sort((a, b) => Number(invitedTo(b.uid)) - Number(invitedTo(a.uid)));
+
+        return (
+          <Popup
+            icon={<FaUserFriends />}
+            title="Invite to squad"
+            subtitle={!isLeader ? undefined : spotsLeft === 0 ? 'Your squad is full' : `${spotsLeft} ${spotsLeft === 1 ? 'space' : 'spaces'} left${pendingCount ? `, ${pendingCount} held for invites` : ''}`}
+            onClose={() => setActiveModal(null)}
+          >
+            {isLeader && (
+              <div className="popup-stack">
+                {limit > 0 && (
+                  <div aria-hidden="true" style={{ height: '6px', borderRadius: '3px', background: 'rgba(255,255,255,0.1)', overflow: 'hidden', marginBottom: '0.5rem' }}>
+                    <div style={{ height: '100%', borderRadius: '3px', width: `${((limit - spotsLeft) / limit) * 100}%`, background: 'linear-gradient(90deg, var(--primary), var(--secondary))' }} />
+                  </div>
+                )}
+
+                {friendsToInvite.map(friend => {
+                  const inviteObj = outgoingSquadInvites.find(inv => inv.to === friend.uid && inv.from === currentUser?.uid);
+                  return (
+                    <div key={friend.uid} className="popup-row">
+                      <Avatar className="face" photoURL={friend.photoURL} name={friend.displayName} alt="" />
+                      <span className="grow">{friend.displayName}{invitedTo(friend.uid) && <small>Invited</small>}</span>
+                      {invitedTo(friend.uid) ? (
+                        <button type="button" onClick={() => inviteObj && handleWithdrawSquadInvite(inviteObj)} className="btn btn-small btn-secondary">Withdraw</button>
+                      ) : (
+                        <button type="button" onClick={() => handleInviteToSquad(friend.uid)} className="btn btn-small btn-primary" disabled={spotsLeft <= 0}>Invite</button>
+                      )}
                     </div>
-                  )}
+                  );
+                })}
 
-                  {friendsData
-                    .filter(f => f.squadId !== userData.squadId)
-                    .sort((a, b) => {
-                      const aInvited = outgoingSquadInvites.some(inv => inv.to === a.uid);
-                      const bInvited = outgoingSquadInvites.some(inv => inv.to === b.uid);
-                      if (aInvited && !bInvited) return -1;
-                      if (!aInvited && bInvited) return 1;
-                      return 0;
-                    })
-                    .map(friend => {
-                      const isInvited = outgoingSquadInvites.some(inv => inv.to === friend.uid);
-                      const tier = hasActiveSubscription(userData) ? (userData?.tier || 'free') : 'free';
-                      const limit = TIER_LIMITS[tier];
-                      const currentCount = [userData, ...friendsData].filter((u: any) => u.squadId === userData?.squadId).length - 1;
-                      const pendingCount = outgoingSquadInvites.filter(inv => inv.from === currentUser.uid).length;
-                      const spotsLeft = Math.max(0, limit - (currentCount + pendingCount));
-                      const inviteObj = outgoingSquadInvites.find(inv => inv.to === friend.uid && inv.from === currentUser.uid);
+                {friendsToInvite.length === 0 && <p style={{ margin: '0 0 0.25rem' }}>None of your friends are free to invite. Add a friend first, then invite them here.</p>}
+                {spotsLeft === 0 && <button type="button" onClick={() => navigate('/upgrade')} className="btn btn-primary">Upgrade for more spaces</button>}
+              </div>
+            )}
 
-                      return (
-                        <div key={friend.uid} style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '12px',
-                          background: 'rgba(255,255,255,0.02)',
-                          borderRadius: '12px',
-                          border: '1px solid rgba(255,255,255,0.05)'
-                        }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                            <Avatar photoURL={friend.photoURL} name={friend.displayName} style={{ width: 36, height: 36, borderRadius: '50%', border: '1px solid #444' }} alt="Avatar" />
-                            <span style={{ fontWeight: '500' }}>{friend.displayName}</span>
-                          </div>
-                          {isInvited ? (
-                            <button
-                              onClick={() => inviteObj && handleWithdrawSquadInvite(inviteObj)}
-                              className="btn btn-danger"
-                              style={{ padding: '6px 12px', fontSize: '0.75rem', background: 'transparent', border: '1px solid rgba(255, 71, 87, 0.3)', color: '#ff4757', borderRadius: '20px' }}
-                            >
-                              Withdraw
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => handleInviteToSquad(friend.uid)}
-                              className="btn btn-primary"
-                              disabled={spotsLeft <= 0}
-                              style={{
-                                padding: '6px 16px',
-                                fontSize: '0.75rem',
-                                background: spotsLeft <= 0 ? '#333' : 'var(--primary)',
-                                color: spotsLeft <= 0 ? '#666' : 'black',
-                                border: 'none',
-                                borderRadius: '20px',
-                                fontWeight: 'bold',
-                                cursor: spotsLeft <= 0 ? 'not-allowed' : 'pointer'
-                              }}
-                            >
-                              Invite
-                            </button>
-                          )}
-                        </div>
-                      )
-                    })}
-                </div>
-
+            <div className="popup-stack" style={{ marginTop: isLeader ? '10px' : 0 }}>
+              {friendsToInvite.length === 0 && (
+                <button type="button" onClick={() => setActiveModal('addFriend')} className={`btn ${isLeader && spotsLeft === 0 ? 'btn-secondary' : 'btn-primary'}`}><FaUserPlus /> Add a friend</button>
+              )}
+              {isLeader && (
                 <button
                   type="button"
                   onClick={() => {
@@ -8746,281 +8468,159 @@ export default function App() {
                     setActiveModal(null);
                     setChildModal({});
                   }}
-                  className="btn w-full"
-                  style={{ marginTop: '1rem', padding: '14px', borderRadius: '12px', fontWeight: 'bold', background: 'rgba(255, 217, 61, 0.12)', color: '#ffd93d', border: '1px solid rgba(255, 217, 61, 0.4)' }}
+                  className="btn btn-warm quiet"
                 >
                   🚩 Invite Child Account
                 </button>
-              </div>
-            )}
-
-            <div style={{ marginTop: '1.5rem', paddingTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
-              {friendsData.filter((f: any) => f.squadId !== userData?.squadId).length === 0 && (
-                <button
-                  onClick={() => setActiveModal('addFriend')}
-                  className="btn w-full"
-                  style={{
-                    background: 'rgba(255,255,255,0.05)',
-                    color: 'white',
-                    padding: '14px',
-                    borderRadius: '12px',
-                    border: '1px solid #333',
-                    fontWeight: 'bold',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px'
-                  }}
-                >
-                  <FaUserPlus /> Invite a Friend +
-                </button>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </Popup>
+        );
+      })()}
 
       {childModal && <ChildAccountModal child={childModal.child} onClose={() => setChildModal(null)} />}
 
       {activeModal === 'addFriend' && (
-        <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ position: 'relative', padding: '2rem' }}>
-            <button
-              onClick={() => { setActiveModal(null); setFriendEmail(''); }}
-              style={{ position: 'absolute', top: '15px', right: '15px', background: 'none', border: 'none', color: '#888', cursor: 'pointer', fontSize: '1.2rem' }}
-            >
-              <FaTimes />
-            </button>
+        <Popup
+          icon={<FaUserPlus />}
+          title="Add a friend"
+          subtitle="Use the email they signed up with, or scan their code."
+          onClose={() => { setActiveModal(null); setFriendEmail(''); }}
+        >
+          <form
+            className="popup-stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!friendEmail || !currentUser) return;
+              const email = friendEmail.toLowerCase().trim();
+              try {
+                if (email === currentUser.email?.toLowerCase()) {
+                  showAlert("You can't add yourself as a friend!");
+                  return;
+                }
 
-            <h3 className="modal-header" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>Add Friend</h3>
+                const { user: found } = await apiPost<{ user: { uid: string } | null }>('/api/squad-actions', { action: 'findUserByEmail', email });
 
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.5rem' }}>
-              <div style={{ position: 'relative' }}>
-                <img src={addFriendImg} alt="Add Friend" style={{ width: '80px', height: 'auto' }} />
-                <div style={{ position: 'absolute', bottom: '-5px', right: '-5px', background: 'var(--primary)', borderRadius: '50%', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '2px solid #1a1a1a' }}>
-                  <FaUserPlus style={{ color: 'black', fontSize: '0.7rem' }} />
-                </div>
-              </div>
-            </div>
+                if (!found) {
+                  showAlert('Nobody has signed up with that email yet. Send them your invite link.', true);
+                  return;
+                }
 
-            <div style={{ background: 'rgba(255,255,255,0.05)', borderRadius: '12px', border: '1px solid #333', overflow: 'hidden', marginBottom: '1rem' }}>
-              <input
-                type="email"
-                value={friendEmail}
-                onChange={e => setFriendEmail(e.target.value)}
-                style={{
-                  width: '100%',
-                  height: '50px',
-                  background: 'transparent',
-                  border: 'none',
-                  padding: '0 16px',
-                  color: 'white',
-                  outline: 'none',
-                  fontSize: '1rem'
-                }}
-                placeholder="friend@example.com"
-              />
-            </div>
+                const friendUid = found.uid;
+                const userFriends = userData?.friends || [];
 
+                if (userFriends.includes(friendUid)) {
+                  showAlert("You are already friends with this user!");
+                  setFriendEmail('');
+                } else {
+                  await handleSendFriendRequest(friendUid, alsoInviteToSquad);
+
+                  setActiveModal(null);
+                  setFriendEmail('');
+                  setAlsoInviteToSquad(false);
+                }
+              } catch (e) {
+                console.error(e);
+                showAlert("Error sending friend request.");
+              }
+            }}
+          >
+            <input
+              type="email"
+              aria-label="Your friend's email"
+              className="input-field"
+              style={{ marginBottom: 0 }}
+              value={friendEmail}
+              onChange={e => setFriendEmail(e.target.value)}
+              placeholder="friend@example.com"
+            />
             {hasAvailableSquadInvites() && (
-              <label style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                marginBottom: '15px',
-                padding: '10px 14px',
-                background: 'rgba(3, 218, 198, 0.08)',
-                borderRadius: '10px',
-                border: '1px solid rgba(3, 218, 198, 0.2)',
-                color: '#fff',
-                cursor: 'pointer',
-                fontSize: '0.9rem',
-                fontWeight: '500'
-              }}>
-                <input
-                  type="checkbox"
-                  checked={alsoInviteToSquad}
-                  onChange={(e) => setAlsoInviteToSquad(e.target.checked)}
-                  style={{ width: '18px', height: '18px', accentColor: '#03dac6', cursor: 'pointer' }}
-                />
-                <span>Also invite to Squad 🛡️</span>
+              <label className="popup-check">
+                <input type="checkbox" checked={alsoInviteToSquad} onChange={(e) => setAlsoInviteToSquad(e.target.checked)} />
+                <span>Also invite them to my squad</span>
               </label>
             )}
-
+            <button type="submit" className="btn btn-primary" disabled={!friendEmail.trim()}>Send friend request</button>
             <button
-              onClick={async () => {
-                if (!friendEmail || !currentUser) return;
-                const email = friendEmail.toLowerCase().trim();
-                try {
-                  if (email === currentUser.email?.toLowerCase()) {
-                    showAlert("You can't add yourself as a friend!");
-                    return;
-                  }
-
-                  const { user: found } = await apiPost<{ user: { uid: string } | null }>('/api/squad-actions', { action: 'findUserByEmail', email });
-
-                  if (!found) {
-                    showAlert("Friend not found, has not yet signed up.", true);
-                    return;
-                  }
-
-                  const friendUid = found.uid;
-                  const userFriends = userData?.friends || [];
-
-                  if (userFriends.includes(friendUid)) {
-                    showAlert("You are already friends with this user!");
-                    setFriendEmail('');
-                  } else {
-                    await handleSendFriendRequest(friendUid, alsoInviteToSquad);
-
-                    setActiveModal(null);
-                    setFriendEmail('');
-                    setAlsoInviteToSquad(false);
-                  }
-                } catch (e) {
-                  console.error(e);
-                  showAlert("Error sending friend request.");
-                }
-              }}
-              className="btn btn-primary w-full"
-              style={{ height: '50px', fontWeight: 'bold', fontSize: '1rem', marginBottom: '10px' }}
-            >
-              Send Friend Request
-            </button>
-
-            <button
+              type="button"
+              className="btn btn-secondary"
               onClick={() => {
                 setActiveModal(null);
                 setActiveQRModal('friend');
                 setIsScannerOpen(true);
               }}
-              className="btn w-full"
-              style={{
-                height: '50px',
-                background: '#03DAC6',
-                color: 'black',
-                fontWeight: 'bold',
-                fontSize: '1rem',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                border: 'none'
-              }}
             >
-              <FaCamera /> Scan QR Code
+              <FaCamera /> Scan their QR code
             </button>
-          </div>
-        </div>
+          </form>
+        </Popup>
       )}
 
-
-      {
-        activeModal === 'alert' && (
-          <div className="modal-overlay" onClick={() => { setActiveModal(null); setAlertIsUpgrade(false); setShowShareLink(false); }}>
-            <div className="modal-content animate-pop-in" onClick={e => e.stopPropagation()} style={{ padding: '24px', maxWidth: '340px' }}>
-              <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-                <div style={{
-                  width: '50px',
-                  height: '50px',
-                  borderRadius: '50%',
-                  background: 'rgba(3, 218, 198, 0.1)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  margin: '0 auto 12px',
-                  color: 'var(--primary)',
-                  fontSize: '1.5rem'
-                }}>
-                  {alertMessage.toLowerCase().includes('gps') ? '📍' : (alertMessage.toLowerCase().includes('error') ? '⚠️' : 'ℹ️')}
-                </div>
-                <h3 style={{ margin: 0, fontSize: '1.2rem', color: 'white' }}>
-                  {alertMessage.toLowerCase().includes('gps') ? 'GPS Info' : 'Notification'}
-                </h3>
-              </div>
-
-              <div style={{ color: 'rgba(255,255,255,0.8)', fontSize: '0.95rem', lineHeight: '1.6', textAlign: alertMessage.includes('\n') ? 'left' : 'center', marginBottom: '2rem' }}>
-                {alertMessage.split('\n').map((line, i) => (
-                  <p key={i} style={{ margin: '0 0 8px 0' }}>{line}</p>
-                ))}
-              </div>
-
-              <div className="modal-actions" style={{ flexDirection: 'column', gap: '10px' }}>
-                <button
-                  onClick={() => { setActiveModal(null); setAlertIsUpgrade(false); setShowShareLink(false); }}
-                  className="btn btn-primary w-full"
-                  style={{ background: 'var(--primary)', color: 'black', fontWeight: 'bold', padding: '12px' }}
-                >
-                  OK
-                </button>
-
-                {alertIsUpgrade && (
-                  <button
-                    onClick={() => { navigate('/upgrade'); setAlertIsUpgrade(false); }}
-                    className="btn w-full"
-                    style={{ background: 'linear-gradient(45deg, #fdbb2d, #ff6b6b)', color: 'black', fontWeight: 'bold', padding: '12px' }}
-                  >
-                    Upgrade Plan ⚡
-                  </button>
-                )}
-
-                {showShareLink && (
-                  <button
-                    onClick={copyInviteLink}
-                    className="btn w-full"
-                    style={{ background: 'rgba(255,255,255,0.1)', color: 'white', padding: '12px' }}
-                  >
-                    📋 Copy Invite Link
-                  </button>
-                )}
-              </div>
+      {activeModal === 'alert' && (() => {
+        const close = () => { setActiveModal(null); setAlertIsUpgrade(false); setShowShareLink(false); };
+        const text = alertMessage.toLowerCase();
+        const failed = text.includes('error') || text.includes('failed');
+        return (
+          <Popup
+            centered
+            maxWidth={360}
+            icon={alertIsUpgrade ? <FaGem /> : showShareLink ? <FaUserPlus /> : text.includes('gps') ? <FaMapMarkerAlt /> : failed ? '!' : <FaCheckCircle />}
+            tone={failed ? 'danger' : undefined}
+            title={alertIsUpgrade ? 'Upgrade needed' : showShareLink ? 'Not on Herd Search yet' : text.includes('gps') ? 'Your location' : failed ? 'That did not work' : 'Just so you know'}
+            onClose={close}
+          >
+            <div style={{ marginBottom: '1.25rem', textAlign: alertMessage.includes('\n') ? 'left' : 'center' }}>
+              {alertMessage.split('\n').map((line, i) => <p key={i} style={{ margin: '0 0 8px' }}>{line}</p>)}
             </div>
-          </div>
-        )
-      }
+            <div className="popup-stack">
+              {alertIsUpgrade && <button type="button" onClick={() => { navigate('/upgrade'); setAlertIsUpgrade(false); }} className="btn btn-primary">See plans</button>}
+              {showShareLink && <button type="button" onClick={copyInviteLink} className="btn btn-primary">Copy invite link</button>}
+              <button type="button" onClick={close} className={`btn ${alertIsUpgrade || showShareLink ? 'btn-secondary' : 'btn-primary'}`}>OK</button>
+            </div>
+          </Popup>
+        );
+      })()}
 
       {activeModal === 'ratingFeedback' && (
-        <div className="modal-overlay" onClick={() => setActiveModal(null)}>
-          <div className="modal-container" onClick={e => e.stopPropagation()}>
-            <h3 className="modal-header">We value your feedback</h3>
-            <p style={{ fontSize: '0.9rem', marginBottom: '1rem', color: '#888' }}>You rated us {ratingValue} stars. Could you tell us more so we can improve?</p>
-            <textarea
-              value={ratingNote}
-              onChange={e => setRatingNote(e.target.value)}
-              placeholder="What can we do better?"
-              className="input-field"
-              style={{ minHeight: '100px', marginBottom: '1rem' }}
-            />
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <button onClick={() => setActiveModal(null)} className="btn btn-secondary flex-1">Cancel</button>
-              <button
-                onClick={() => saveFeedback(ratingValue, ratingNote)}
-                className="btn btn-primary flex-1"
-              >
-                Submit
-              </button>
-            </div>
-          </div>
-        </div>
+        <Popup
+          icon={<FaStar />}
+          title="How can we improve?"
+          subtitle={`You rated us ${ratingValue} ${ratingValue === 1 ? 'star' : 'stars'}. Tell us what would make it better.`}
+          onClose={() => setActiveModal(null)}
+          footer={<>
+            <button type="button" onClick={() => setActiveModal(null)} className="btn btn-secondary">Cancel</button>
+            <button type="button" onClick={() => saveFeedback(ratingValue, ratingNote)} className="btn btn-primary">Send</button>
+          </>}
+        >
+          <textarea
+            aria-label="Your feedback"
+            value={ratingNote}
+            onChange={e => setRatingNote(e.target.value)}
+            placeholder="What can we do better?"
+            className="input-field"
+            style={{ minHeight: '110px', fontFamily: 'inherit', resize: 'vertical' }}
+          />
+        </Popup>
       )}
 
-      {activeModal === 'confirm' && confirmAction && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <h3 className="modal-header">Confirm</h3>
-            <p className="text-center" style={{ marginBottom: '1.5rem', lineHeight: '1.5' }}>{confirmAction.message}</p>
-            <div className="modal-actions" style={{ gap: '12px' }}>
-              <button onClick={() => setActiveModal(null)} className="btn btn-secondary" style={{ flex: 1 }}>
-                {confirmAction.cancelText || 'Cancel'}
-              </button>
-              <button onClick={() => { confirmAction.onConfirm(); setActiveModal(null); }} className="btn btn-danger" style={{ flex: 1 }}>
-                {confirmAction.confirmText || 'Confirm'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )
-      }
+      {activeModal === 'confirm' && confirmAction && (() => {
+        const risky = /remove|delete|leave|kick|disband|block|clear|replace|joining/i.test(confirmAction.message);
+        return (
+          <Popup
+            centered
+            maxWidth={360}
+            icon="?"
+            tone={risky ? 'danger' : undefined}
+            title={confirmAction.cancelText ? 'Which one?' : 'Are you sure?'}
+            footer={<>
+              <button type="button" onClick={() => setActiveModal(null)} className="btn btn-secondary">{confirmAction.cancelText || 'Cancel'}</button>
+              <button type="button" onClick={() => { confirmAction.onConfirm(); setActiveModal(null); }} className={`btn ${risky ? 'btn-danger' : 'btn-primary'}`}>{confirmAction.confirmText || 'Confirm'}</button>
+            </>}
+          >
+            <p>{confirmAction.message.replace(/^Are you sure you want to (\w)/, (_, c) => c.toUpperCase())}</p>
+          </Popup>
+        );
+      })()}
 
       {/* Install Instructions Modal */}
       {activeModal === 'install' && <InstallModal onClose={() => setActiveModal(null)} />}
@@ -9362,47 +8962,32 @@ export default function App() {
 
       {/* QR Code Modal */}
       {activeQRModal && currentUser && (
-        <div className="modal-overlay" onClick={() => { setActiveQRModal(null); setIsScannerOpen(false); }}>
-          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ textAlign: 'center', padding: '30px' }}>
-            <h2 style={{ marginBottom: '10px' }}>{activeQRModal === 'friend' ? 'Add a Friend' : 'Invite to Squad'}</h2>
-            <p style={{ color: '#aaa', fontSize: '0.9rem', marginBottom: '20px' }}>
-              {isScannerOpen ? 'Point your camera at a QR code' : (activeQRModal === 'friend' ? 'Scan to instantly become friends!' : 'Scan to join this squad!')}
-            </p>
-
-            {isScannerOpen ? (
-              <div id="qr-reader" style={{ width: '100%', marginBottom: '20px' }}></div>
-            ) : (
-              <>
-                <div style={{ background: 'white', padding: '20px', borderRadius: '16px', display: 'inline-block' }}>
-                  <QRCode
-                    value={
-                      activeQRModal === 'friend'
-                        ? `${PUBLIC_ORIGIN}/?addFriend=${currentUser.uid}`
-                        : `${PUBLIC_ORIGIN}/?inviteSquad=${userData?.squadId}&inviter=${currentUser.uid}`
-                    }
-                    size={220}
-                    style={{ height: "auto", maxWidth: "100%", width: "100%" }}
-                    viewBox={`0 0 256 256`}
-                  />
-                </div>
-                <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <p style={{ fontSize: '0.8rem', color: '#666' }}>
-                    Show this code to a friend, or scan theirs!
-                  </p>
-                  <button
-                    className="btn btn-primary w-full"
-                    onClick={() => setIsScannerOpen(true)}
-                    style={{ background: 'var(--secondary)', color: 'black' }}
-                  >
-                    <FaCamera style={{ marginRight: '8px' }} /> Open Camera to Scan QR Code
-                  </button>
-                </div>
-              </>
-            )}
-
-            <button className="btn w-full mt-4" onClick={() => { setActiveQRModal(null); setIsScannerOpen(false); }}>Close</button>
-          </div>
-        </div>
+        <Popup
+          icon={<FaQrcode />}
+          title={activeQRModal === 'friend' ? 'Add a friend' : 'Invite to squad'}
+          subtitle={isScannerOpen ? 'Point your camera at their code.' : activeQRModal === 'friend' ? 'Ask them to scan this, or scan theirs.' : 'They scan this to join your squad.'}
+          onClose={() => { setActiveQRModal(null); setIsScannerOpen(false); }}
+        >
+          {isScannerOpen ? (
+            <div id="qr-reader" style={{ width: '100%', borderRadius: '16px', overflow: 'hidden' }}></div>
+          ) : (
+            <div className="popup-stack">
+              <div style={{ background: 'white', padding: '18px', borderRadius: '20px', width: '220px', maxWidth: '100%', boxSizing: 'border-box', margin: '0 auto 0.5rem' }}>
+                <QRCode
+                  value={
+                    activeQRModal === 'friend'
+                      ? `${PUBLIC_ORIGIN}/?addFriend=${currentUser.uid}`
+                      : `${PUBLIC_ORIGIN}/?inviteSquad=${userData?.squadId}&inviter=${currentUser.uid}`
+                  }
+                  size={220}
+                  style={{ display: 'block', height: 'auto', maxWidth: '100%', width: '100%' }}
+                  viewBox={`0 0 256 256`}
+                />
+              </div>
+              <button type="button" className="btn btn-primary" onClick={() => setIsScannerOpen(true)}><FaCamera /> Scan their code</button>
+            </div>
+          )}
+        </Popup>
       )}
 
       {/* Personalise Modal */}

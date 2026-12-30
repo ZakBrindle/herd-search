@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { FaBell, FaComments, FaMapMarkerAlt, FaMusic, FaShareSquare, FaTimes, FaUserPlus, FaVoteYea } from 'react-icons/fa';
+import React, { useState } from 'react';
+import { FaBell, FaComments, FaMapMarkerAlt, FaMusic, FaShareSquare, FaUserPlus, FaVoteYea } from 'react-icons/fa';
 import { getPushEnvironment, registerAndSubscribePush } from '../../utils/notifications';
+import Popup from '../Popup';
 
 interface NotificationPromptModalProps {
     uid: string;
@@ -16,14 +17,6 @@ const NotificationPromptModal: React.FC<NotificationPromptModalProps> = ({
     const [loading, setLoading] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const env = getPushEnvironment();
-
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !loading) onClose();
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [loading, onClose]);
 
     const handleEnable = async () => {
         setLoading(true);
@@ -43,75 +36,15 @@ const NotificationPromptModal: React.FC<NotificationPromptModalProps> = ({
     };
 
     return (
-        <div
-            className="modal-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="notif-prompt-title"
-            onClick={() => !loading && onClose()}
+        <Popup
+            icon={<FaBell />}
+            title={env.requiresHomeScreenInstall ? 'Install for iPhone alerts' : 'Never lose your Herd'}
+            subtitle={env.requiresHomeScreenInstall
+                ? 'Add Herd Search to your Home Screen so your iPhone can show notifications.'
+                : 'Turn on notifications to stay in touch with your squad. You can choose which ones you get in Profile.'}
+            onClose={onClose}
+            busy={loading}
         >
-            <div
-                className="modal-content"
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                    background: 'var(--bg-card)',
-                    border: '1px solid var(--border)',
-                    padding: '1.5rem',
-                    maxWidth: '420px',
-                    position: 'relative',
-                }}
-            >
-                <button
-                    type="button"
-                    aria-label="Close notification prompt"
-                    onClick={onClose}
-                    disabled={loading}
-                    style={{
-                        position: 'absolute',
-                        top: '12px',
-                        right: '12px',
-                        width: '44px',
-                        height: '44px',
-                        borderRadius: '50%',
-                        border: 'none',
-                        background: 'rgba(255,255,255,0.06)',
-                        color: 'var(--text-main)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                    }}
-                >
-                    <FaTimes size={16} />
-                </button>
-
-                <div style={{ textAlign: 'center', marginBottom: '1.25rem' }}>
-                    <div
-                        style={{
-                            width: '56px',
-                            height: '56px',
-                            borderRadius: '50%',
-                            margin: '0 auto 0.75rem',
-                            background: 'linear-gradient(135deg, rgba(187,134,252,0.22), rgba(3,218,198,0.22))',
-                            border: '1px solid rgba(3,218,198,0.4)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: 'var(--secondary)',
-                        }}
-                    >
-                        <FaBell size={24} />
-                    </div>
-                    <h2 id="notif-prompt-title" style={{ margin: '0 0 0.4rem', fontSize: '1.35rem', color: 'var(--text-main)' }}>
-                        {env.requiresHomeScreenInstall ? 'Install for iPhone Alerts' : 'Never Lose Your Herd'}
-                    </h2>
-                    <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                        {env.requiresHomeScreenInstall
-                            ? 'Add Herd Search to your Home Screen so iOS Safari can send real-time festival notifications.'
-                            : 'Turn on notifications to stay synced with your squad all weekend. You can customize every alert type in Settings.'}
-                    </p>
-                </div>
-
                 {env.requiresHomeScreenInstall ? (
                     <div
                         style={{
@@ -196,36 +129,17 @@ const NotificationPromptModal: React.FC<NotificationPromptModalProps> = ({
                     </div>
                 )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <div className="popup-stack">
                     {!env.requiresHomeScreenInstall && (
-                        <button
-                            type="button"
-                            onClick={handleEnable}
-                            disabled={loading}
-                            className="btn btn-primary w-full"
-                            style={{
-                                minHeight: '48px',
-                                background: 'linear-gradient(45deg, var(--primary), var(--secondary))',
-                                color: '#000',
-                                fontWeight: 700,
-                            }}
-                        >
-                            {loading ? 'Enabling...' : 'Enable Notifications'}
+                        <button type="button" onClick={handleEnable} disabled={loading} className="btn btn-primary">
+                            {loading ? 'Turning on...' : 'Turn on notifications'}
                         </button>
                     )}
-
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        disabled={loading}
-                        className="btn btn-secondary w-full"
-                        style={{ minHeight: '44px' }}
-                    >
+                    <button type="button" onClick={onClose} disabled={loading} className="btn btn-secondary">
                         {env.requiresHomeScreenInstall ? 'Got it' : 'Not now'}
                     </button>
                 </div>
-            </div>
-        </div>
+        </Popup>
     );
 };
 

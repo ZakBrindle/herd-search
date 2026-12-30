@@ -1,5 +1,6 @@
 import { getDb, getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
 import { pruneChildAccounts } from '../_lib/children.js';
+import { endFinishedPlans } from '../_lib/plans.js';
 import { dispatchPushToUsers } from '../send-notification.js';
 import { parseScheduleKey, resolveActiveFestivalDay } from '../_lib/festivals.js';
 
@@ -51,6 +52,16 @@ export default async (req, res) => {
     const messaging = getFirebaseAdmin().messaging();
 
     try {
+        await endFinishedPlans(getFirebaseAdmin(), db, (uid, removed) => dispatchPushToUsers({
+            db,
+            messaging,
+            recipientUids: [uid],
+            type: 'general',
+            title: 'Your plan has ended',
+            body: `You are back on Free${removed > 0 ? ' and your squad is now empty' : ''}. Pick any plan to start a new squad.`,
+            data: { type: 'general', url: '/?tab=profile' },
+        })).catch((err) => console.error('Ending finished plans failed:', err));
+
         // Runs all year round, so children's details are not kept once they are no longer needed
         await pruneChildAccounts(getFirebaseAdmin(), db).catch((err) => console.error('Child clean-up failed:', err));
 
@@ -112,7 +123,7 @@ export default async (req, res) => {
                         body: `${performer}${stage} starts at ${timePart}`,
                         data: {
                             type: 'schedule_reminder',
-                            url: '/?tab=whats-on',
+                            url: '/?tab=schedule',
                             slotKey,
                         },
                     });

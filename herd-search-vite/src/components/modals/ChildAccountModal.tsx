@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { FaTimes } from 'react-icons/fa';
+import QRCode from 'react-qr-code';
 import type { UserData } from '../../contexts/AuthContext';
 import { db } from '../../firebase';
 import { FLAG_COLORS, flagImage } from '../../kids/flags';
 import { apiPost } from '../../utils/apiClient';
+import { PUBLIC_ORIGIN } from '../../utils/platform';
+import Popup from '../Popup';
 
 type Step = 'explain' | 'code' | 'details' | 'done';
 const text = { margin: '0 0 0.9rem', fontSize: '0.92rem', lineHeight: 1.5, color: '#ddd' } as const;
@@ -50,21 +52,19 @@ export default function ChildAccountModal({ child, onClose }: { child?: UserData
 
     const shownName = child?.displayName || name.trim();
     const main = (label: string, onClick: () => void, disabled = false) => (
-        <button type="button" className="btn w-full" onClick={onClick} disabled={busy || disabled} style={{ background: '#ffd93d', color: '#1f1b2e', border: 'none', borderRadius: '12px', padding: '14px', fontSize: '1rem', fontWeight: 800, opacity: busy || disabled ? 0.5 : 1 }}>
+        <button type="button" className="btn btn-warm w-full" onClick={onClick} disabled={busy || disabled}>
             {busy ? 'One moment…' : label}
         </button>
     );
 
     return (
-        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Child account">
-            <div className="modal-content" style={{ maxWidth: '420px', position: 'relative', padding: '1.5rem', maxHeight: '88vh', overflowY: 'auto' }}>
-                <button type="button" aria-label="Close" onClick={close} style={{ position: 'absolute', top: '10px', right: '10px', width: '44px', height: '44px', borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,0.06)', color: '#fff', cursor: 'pointer' }}>
-                    <FaTimes size={16} />
-                </button>
-                <h3 style={{ margin: '0 44px 1rem 0', fontSize: '1.3rem', color: '#ffd93d' }}>
-                    {step === 'done' ? `${shownName} is in your squad` : step === 'details' ? (child ? 'Is this their new phone?' : 'Who is this?') : child ? `Set up ${shownName}'s new phone` : 'Add a child account'}
-                </h3>
-
+        <Popup
+            icon="🚩"
+            tone="warm"
+            title={step === 'done' ? `${shownName} is in your squad` : step === 'details' ? (child ? 'Is this their new phone?' : 'Who is this?') : child ? `Set up ${shownName}'s new phone` : 'Add a child account'}
+            onClose={close}
+            closeOnBackdrop={false}
+        >
                 {step === 'explain' && (
                     <>
                         {!child && <p style={text}>Your child gets their own simple version of Herd Search on their phone. They can see the map, your squad and your schedule, and vote. There is no chat, no friends list and nothing to buy. They take up one space in your squad.</p>}
@@ -79,8 +79,11 @@ export default function ChildAccountModal({ child, onClose }: { child?: UserData
 
                 {step === 'code' && invite && (
                     <>
+                        <div role="img" aria-label={`QR code that opens ${SITE}`} style={{ width: '150px', boxSizing: 'border-box', margin: '0 auto 0.9rem', padding: '12px', borderRadius: '16px', background: '#fff' }}>
+                            <QRCode value={`${PUBLIC_ORIGIN}/kids`} size={126} style={{ display: 'block', width: '100%', height: 'auto' }} />
+                        </div>
                         <ol style={{ ...text, paddingLeft: '1.2rem' }}>
-                            <li>On your child's phone, go to <strong>{SITE}</strong></li>
+                            <li>Scan this with your child's phone camera, or go to <strong>{SITE}</strong></li>
                             <li>On an iPhone, add it to the Home Screen first, so alerts work. The page shows how.</li>
                             <li>Type in this code:</li>
                         </ol>
@@ -127,7 +130,6 @@ export default function ChildAccountModal({ child, onClose }: { child?: UserData
                     </>
                 )}
                 {error && <p role="alert" style={{ margin: '0.9rem 0 0', color: '#ff8a80', fontSize: '0.9rem' }}>{error}</p>}
-            </div>
-        </div>
+        </Popup>
     );
 }

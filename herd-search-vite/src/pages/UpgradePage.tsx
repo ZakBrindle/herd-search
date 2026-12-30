@@ -47,7 +47,6 @@ const UpgradePage = () => {
 
     const hasActiveSubscription = (user: UserData | null) => {
         if (!user) return false;
-        if (user.isDev) return true;
         if (!user.tier || user.tier === 'free') return false;
         if (!user.subscriptionExpiry) return false;
         return user.subscriptionExpiry > Date.now();

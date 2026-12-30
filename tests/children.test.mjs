@@ -3,7 +3,8 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import childAccounts from '../api/child-accounts.js';
 import { pruneChildAccounts } from '../api/_lib/children.js';
-import { getDb, getFirebaseAdmin } from '../api/_lib/firebaseAdmin.js';
+import { getDb, getFirebaseAdmin, grantPurchase } from '../api/_lib/firebaseAdmin.js';
+import scheduleReminders from '../api/cron/schedule-reminders.js';
 import sendNotification from '../api/send-notification.js';
 import squadActions from '../api/squad-actions.js';
 import createCheckout from '../api/create-checkout-session.js';
@@ -192,4 +193,72 @@ test('children\'s details are not kept 30 days after the plan ends', async () =>
     assert.equal((await db.collection('childInvites').get()).size, 1, 'the used code goes when it expires');
     await pruneChildAccounts(admin, db, Date.now() + DAY);
     assert.equal((await db.collection('childInvites').get()).size, 0);
+});
+
+const crowd = async (expiry) => {
+    const { childUid } = await addChild();
+    await db.doc('squadInvites/i1').set({ from: 'mum', to: 'eve', squadId: 's1', status: 'pending' });
+    await db.doc('squads/s1').update({ activeVote: { votes: {} } });
+    await db.doc('users/mum').update({ subscriptionExpiry: expiry });
+    pushes.length = 0;
+    return childUid;
+};
+const isEmptied = async (childUid) => {
+    assert.deepEqual((await get('squads/s1')).members, ['mum']);
+    assert.equal((await get('squads/s1')).activeVote, undefined);
+    const bob = await get('users/bob');
+    assert.notEqual(bob.squadId, 's1');
+    assert.deepEqual((await get(`squads/${bob.squadId}`)).members, ['bob']);
+    assert.equal(bob.squadOwnerId, 'bob');
+    assert.equal(await get(`users/${childUid}`), undefined);
+    assert.equal(logins.has(childUid), false);
+    assert.equal(await get('squadInvites/i1'), undefined);
+};
+
+test('the timed job empties the squad when the leader\'s plan ends, once, and tells them', async () => {
+    process.env.CRON_SECRET = 'cron-test';
+    const run = () => call(scheduleReminders, 'cron-test');
+    const childUid = await crowd(Date.now() + DAY);
+    await run();
+    assert.equal((await get('squads/s1')).members.length, 3, 'nothing happens while the plan is running');
+    await db.doc('users/mum').update({ subscriptionExpiry: Date.now() - 1000 });
+    await run();
+    await isEmptied(childUid);
+    assert.equal((await get('users/mum')).tier, 'free');
+    assert.equal((await get('users/eve')).tier, 'standard', 'other people\'s plans are left alone');
+    assert.deepEqual(pushes.map((p) => [p.tokens, p.notification?.title ?? p.data?.title]), [[['t-mum'], 'Your plan has ended']]);
+    await run();
+    assert.equal(pushes.length, 1);
+});
+
+test('anyone in the squad can ask for a finished plan to be ended, but not a running one', async () => {
+    const childUid = await crowd(Date.now() + DAY);
+    assert.deepEqual((await call(squadActions, 'bob', { action: 'endFinishedPlan' })).body, { ended: false, removed: 0 });
+    await db.doc('users/mum').update({ subscriptionExpiry: Date.now() - 1000 });
+    assert.deepEqual((await call(squadActions, 'eve', { action: 'endFinishedPlan' })).body, { ended: false, removed: 0 }, 'eve is in another squad');
+    assert.deepEqual((await call(squadActions, 'bob', { action: 'endFinishedPlan' })).body, { ended: true, removed: 2 });
+    await isEmptied(childUid);
+});
+
+test('a smaller plan bought after the old one ended starts with an empty squad', async () => {
+    const childUid = await crowd(Date.now() - 1000);
+    await grantPurchase({ db, userId: 'mum', tierId: 'basic', ledgerRef: db.doc('stripe_sessions/x1'), ledgerData: {}, purchaseFields: {} });
+    await isEmptied(childUid);
+    const mum = await get('users/mum');
+    assert.equal(mum.tier, 'basic');
+    assert.ok(Math.abs(mum.subscriptionExpiry - Date.now() - 30 * DAY) < 10000);
+});
+
+test('renewing before the plan ends keeps the squad', async () => {
+    await crowd(Date.now() + DAY);
+    await grantPurchase({ db, userId: 'mum', tierId: 'standard', ledgerRef: db.doc('stripe_sessions/x2'), ledgerData: {}, purchaseFields: {} });
+    assert.equal((await get('squads/s1')).members.length, 3);
+});
+
+test('someone whose own plan ended stays in another leader\'s squad', async () => {
+    await db.doc('users/bob').update({ tier: 'basic', subscriptionExpiry: Date.now() - 1000 });
+    await call(scheduleReminders, 'cron-test');
+    assert.equal((await get('users/bob')).tier, 'free');
+    assert.equal((await get('users/bob')).squadId, 's1');
+    assert.deepEqual((await get('squads/s1')).members, ['mum', 'bob']);
 });

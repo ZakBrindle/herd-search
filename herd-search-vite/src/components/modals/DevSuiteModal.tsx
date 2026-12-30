@@ -48,7 +48,6 @@ interface DevSuiteModalProps {
     upgradesEnabled: boolean;
     chatEnabled: boolean;
     chatHourlyLimit: string;
-    whatsOnEnabled: boolean;
     forceNoIcons: boolean;
     gpsRefreshInterval: number;
     isDevMode: boolean;
@@ -59,7 +58,6 @@ interface DevSuiteModalProps {
     onToggleUpgradesEnabled: (val: boolean) => Promise<void>;
     onToggleChatEnabled: (val: boolean) => Promise<void>;
     onChangeChatHourlyLimit: (val: string) => Promise<void>;
-    onToggleWhatsOnEnabled: (val: boolean) => Promise<void>;
     onToggleForceNoIcons: (val: boolean) => Promise<void>;
     onToggleOverlayIcon: (file: string, nextVal: boolean) => Promise<void>;
     onChangeGpsInterval: (seconds: number) => Promise<void>;
@@ -424,13 +422,6 @@ const DevSuiteModal: React.FC<DevSuiteModalProps> = (props) => {
                                 </select>
                             </div>
                         )}
-
-                        <DevSwitch
-                            checked={props.whatsOnEnabled}
-                            label="What's On Programme"
-                            description="Show stage timetables & schedule copy tab"
-                            onToggle={() => props.onToggleWhatsOnEnabled(!props.whatsOnEnabled)}
-                        />
 
                         <h3 style={{ margin: '12px 0 2px', fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '1px', color: 'var(--text-muted)' }}>
                             Payment &amp; Account Testing

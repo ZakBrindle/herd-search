@@ -13,6 +13,7 @@ import { db } from '../firebase';
 import { sendPushNotification } from '../utils/apiClient';
 import type { UserData } from '../contexts/AuthContext';
 import { FaBan, FaComments, FaFlag, FaReply } from 'react-icons/fa';
+import Popup from './Popup';
 import VoteResultsModal from './modals/VoteResultsModal';
 import Avatar from './Avatar';
 
@@ -945,7 +946,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                                         opacity: getVoteCountdownText(activeVote.createdAt) === 'Vote ended' ? 0.5 : 1,
                                     }}
                                 >
-                                    Pass 👋
+                                    Nope 👋
                                 </button>
                                 <div style={{ fontSize: '0.78rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                                     {Object.values(activeVote.votes).filter(v => v === 'no').length} votes
@@ -1069,76 +1070,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
 
             {/* Custom Premium Message Options Popup */}
             {activeMessageForAction && (
-                <div 
-                    className="modal-overlay" 
-                    onClick={() => setActiveMessageForAction(null)} 
-                    style={{ 
-                        position: 'fixed', 
-                        top: 0, 
-                        left: 0, 
-                        right: 0, 
-                        bottom: 0, 
-                        background: 'rgba(0,0,0,0.6)', 
-                        display: 'flex', 
-                        alignItems: 'center', 
-                        justifyContent: 'center', 
-                        zIndex: 1100,
-                        backdropFilter: 'blur(4px)'
-                    }}
-                >
-                    <div 
-                        onClick={e => e.stopPropagation()} 
-                        style={{
-                            background: '#1e1e1e',
-                            border: '1px solid rgba(255, 255, 255, 0.1)',
-                            borderRadius: '16px',
-                            padding: '28px 24px 24px 24px',
-                            maxWidth: '320px',
-                            width: '90%',
-                            textAlign: 'center',
-                            boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
-                            animation: 'scaleUp 0.2s ease-out',
-                            position: 'relative'
-                        }}
-                    >
-                        {/* Cancel Cross Button in Top Right */}
-                        <button
-                            onClick={() => setActiveMessageForAction(null)}
-                            style={{
-                                position: 'absolute',
-                                top: '12px',
-                                right: '12px',
-                                background: 'none',
-                                border: 'none',
-                                color: '#888',
-                                fontSize: '1.25rem',
-                                cursor: 'pointer',
-                                transition: 'color 0.2s',
-                                lineHeight: '1',
-                                padding: '4px'
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.color = '#fff'}
-                            onMouseLeave={e => e.currentTarget.style.color = '#888'}
-                        >
-                            ✕
-                        </button>
-
-                        <h4 style={{ margin: '0 0 12px 0', fontSize: '1.2rem', color: '#fff', fontWeight: 'bold' }}>Message Options</h4>
-                        <p style={{ 
-                            fontSize: '0.85rem', 
-                            color: '#aaa', 
-                            marginBottom: '20px',
-                            fontStyle: 'italic',
-                            wordBreak: 'break-word',
-                            maxHeight: '80px',
-                            overflowY: 'auto',
-                            background: 'rgba(255,255,255,0.03)',
-                            padding: '8px',
-                            borderRadius: '6px'
-                        }}>
-                            "{activeMessageForAction.content}"
-                        </p>
-
+                <Popup title="Message" subtitle={<span style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{activeMessageForAction.content}</span>} onClose={() => setActiveMessageForAction(null)}>
                         {/* Who Reacted With What Emoji Detail List */}
                         {activeMessageForAction.reactions && Object.keys(activeMessageForAction.reactions).length > 0 && (
                             <div style={{
@@ -1172,8 +1104,8 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                             display: 'flex',
                             justifyContent: 'space-between',
                             background: 'rgba(255, 255, 255, 0.05)',
-                            padding: '8px 10px',
-                            borderRadius: '24px',
+                            padding: '4px',
+                            borderRadius: '28px',
                             marginBottom: '16px',
                             border: '1px solid rgba(255, 255, 255, 0.08)'
                         }}>
@@ -1186,10 +1118,12 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                                         style={{
                                             background: hasReacted ? 'rgba(255, 255, 255, 0.15)' : 'none',
                                             border: 'none',
-                                            fontSize: '1.3rem',
+                                            fontSize: '1.4rem',
                                             cursor: 'pointer',
-                                            padding: '4px',
-                                            borderRadius: '8px',
+                                            width: '44px',
+                                            height: '44px',
+                                            padding: 0,
+                                            borderRadius: '50%',
                                             transition: 'transform 0.15s ease, background 0.15s ease',
                                             transform: hasReacted ? 'scale(1.2)' : 'scale(1)'
                                         }}
@@ -1208,21 +1142,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                                     setReplyToMessage(activeMessageForAction);
                                     setActiveMessageForAction(null);
                                 }}
-                                className="btn"
-                                style={{
-                                    background: 'linear-gradient(45deg, var(--primary), var(--secondary))',
-                                    color: 'black',
-                                    padding: '12px',
-                                    fontWeight: 'bold',
-                                    borderRadius: '8px',
-                                    border: 'none',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '8px',
-                                    cursor: 'pointer',
-                                    width: '100%'
-                                }}
+                                className="btn btn-primary"
                             >
                                 <FaReply /> Reply
                             </button>
@@ -1253,8 +1173,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
                                 </div>
                             )}
                         </div>
-                    </div>
-                </div>
+                </Popup>
             )}
             {selectedVoteResultMsg && selectedVoteResultMsg.votes && (
                 <VoteResultsModal

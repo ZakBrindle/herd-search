@@ -655,14 +655,14 @@ const AllUsersPage: React.FC = () => {
                                     try {
                                         await updateDoc(doc(db, "users", selectedUserForAction.uid), {
                                             tier: newTier,
-                                            subscriptionExpiry: newTier === 'free' ? null : Date.now() + 30 * 24 * 60 * 60 * 1000,
+                                            subscriptionExpiry: Date.now() + (newTier === 'free' ? 0 : 30 * 24 * 60 * 60 * 1000),
                                             isPaymentPending: false,
                                             lastOverrideTime: Date.now()
                                         });
                                         setSelectedUserForAction((prev: any) => ({
                                             ...prev,
                                             tier: newTier,
-                                            subscriptionExpiry: newTier === 'free' ? null : Date.now() + 30 * 24 * 60 * 60 * 1000
+                                            subscriptionExpiry: Date.now() + (newTier === 'free' ? 0 : 30 * 24 * 60 * 60 * 1000)
                                         }));
                                         alert(`Manually overridden tier to ${newTier.toUpperCase()}`);
                                     } catch (err: any) {

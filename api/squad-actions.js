@@ -1,6 +1,7 @@
 import { TIER_LIMITS, getDb, isActiveSub, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
 import { childrenOf, deleteChildLogins } from './_lib/children.js';
 import { handleCors } from './_lib/http.js';
+import { endPlanIfOver } from './_lib/plans.js';
 import { blockRef, blockUser, findBlocks, httpError, reportUser, resolveReport } from './_lib/safety.js';
 import { dispatchPushToUsers } from './send-notification.js';
 
@@ -496,6 +497,15 @@ export default async (req, res) => {
                 await endChildSignIns();
 
                 return res.status(200).json({ ok: true });
+            }
+
+            // Sent by anyone in a squad whose leader's plan looks finished. The server decides whether it is.
+            case 'endFinishedPlan': {
+                const me = (await db.collection('users').doc(authUser.uid).get()).data();
+                const squad = me?.squadId ? (await db.collection('squads').doc(me.squadId).get()).data() : null;
+                const inSquad = squad?.members?.includes(authUser.uid);
+                const removed = await endPlanIfOver(getFirebaseAdmin(), db, inSquad ? squad.ownerId : authUser.uid);
+                return res.status(200).json({ ended: removed !== null, removed: removed ?? 0 });
             }
 
             case 'blockUser': {

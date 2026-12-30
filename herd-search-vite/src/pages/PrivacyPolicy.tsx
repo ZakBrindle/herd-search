@@ -99,7 +99,7 @@ export default function PrivacyPolicy() {
             <li><strong>Who sees it:</strong> everyone in the squad, and nobody else. The parent chooses who is in the squad.</li>
             <li><strong>When location is shared:</strong> only while Herd Search is open on the child's screen and the parent has a plan. The child always sees a message saying whether they can be seen.</li>
             <li><strong>Who controls it:</strong> the parent sets it up, agrees to it, and can remove the child at any time. That deletes the child's account and information straight away.</li>
-            <li><strong>How long we keep it:</strong> until the parent removes the child, leaves the squad or deletes their own account. If the parent's plan ends, we delete the child's account about 30 days later.</li>
+            <li><strong>How long we keep it:</strong> until the parent removes the child, leaves the squad or deletes their own account. When the parent's plan ends, the child's account is deleted too.</li>
           </ul>
           <p style={{ color: 'var(--text-muted)' }}>
             <strong>If you are a child:</strong> your squad can see where you are on the map when Herd Search is open. If you do not want that, tell the grown-up who set it up. You, or a grown-up you trust, can also email us and we will help.

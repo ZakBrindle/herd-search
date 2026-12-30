@@ -168,7 +168,7 @@ export async function registerAndSubscribePush(uid: string): Promise<{
             permission,
             reason:
                 permission === 'denied'
-                    ? 'Notifications are blocked in your browser/device settings.'
+                    ? 'Notifications are blocked for Herd Search. Open the settings for this website in your browser, allow notifications, then try again.'
                     : 'Notification permission was dismissed.',
         };
     }

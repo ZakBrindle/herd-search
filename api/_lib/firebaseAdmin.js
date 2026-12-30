@@ -1,4 +1,5 @@
 import admin from 'firebase-admin';
+import { endPlanIfOver } from './plans.js';
 
 export const ADMIN_UIDS = [
     'bUNLX0K2L7b4pROkz4LR2JUXsjn2',
@@ -167,6 +168,10 @@ export function tierFields(tier, expiresAt) {
  */
 export async function grantPurchase({ db, ledgerRef, ledgerData, userId, tierId, purchaseRef, purchaseFields, newPurchase }) {
     const userRef = db.collection('users').doc(userId);
+    // A new plan after the old one ran out starts with an empty squad, even if the timed job has not been round yet
+    if (tierId !== 'personalise_package') {
+        await endPlanIfOver(getFirebaseAdmin(), db, userId).catch((err) => console.error('Could not end the old plan:', err));
+    }
 
     return db.runTransaction(async (tx) => {
         const ledgerSnap = await tx.get(ledgerRef);

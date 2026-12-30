@@ -204,8 +204,11 @@ test('Squads: an expired pass blocks new members until the leader pays again', a
     await squadWithInvite();
     await db.doc('users/owner').update({ subscriptionExpiry: Date.now() - 1000 });
     assert.equal((await call(squadActions, 'bob', { action: 'acceptSquadInvite', inviteId: 'i1' })).status, 409);
+    const invite = (await db.doc('squadInvites/i1').get()).data();
     await payStripe('owner', 'basic');
-    assert.equal((await call(squadActions, 'bob', { action: 'acceptSquadInvite', inviteId: 'i1' })).status, 200);
+    assert.equal((await call(squadActions, 'bob', { action: 'acceptSquadInvite', inviteId: 'i1' })).status, 404, 'invites from the old plan are withdrawn');
+    await db.doc('squadInvites/i2').set(invite);
+    assert.equal((await call(squadActions, 'bob', { action: 'acceptSquadInvite', inviteId: 'i2' })).status, 200);
 });
 
 test('Squads: leader can remove members, but not people outside the squad', async () => {
