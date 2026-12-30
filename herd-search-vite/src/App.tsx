@@ -77,7 +77,7 @@ import {
 } from './festivals/calendar';
 import {
   FESTIVALS, areasForFestival, demoWrappedDays, mapImage, mapStyleFor, overlayImage,
-  WHOLE_MAP, closeUpFor, tentPinFor, type Calibrations, type FestivalArea, type MapView,
+  WHOLE_MAP, closeUpFor, openingView, tentPinFor, type Calibrations, type FestivalArea, type MapView,
 } from './festivals/festivals';
 
 
@@ -1402,8 +1402,10 @@ export default function App() {
   const closeUps = festival.closeUps;
   const [chosenView, setChosenView] = useState<{ festivalId: FestivalId; view: MapView } | null>(null);
   // Until someone moves the map, follow them round the site
-  const openingCloseUp = userData?.location && isOnThisMap(userData) ? closeUpFor(userData.location, closeUps) : festival.startCloseUp;
-  const mapView = chosenView?.festivalId === festivalId ? chosenView.view : closeUps[openingCloseUp] ?? WHOLE_MAP;
+  const isMyMarkerShown = Boolean(userData?.location) && isOnThisMap(userData!) && clock - (userData!.lastUpdate || 0) < ((userData!.markerFadeHours || 2) + 1) * 60 * 60 * 1000;
+  const myX = isMyMarkerShown ? userData!.location!.x : null, myY = isMyMarkerShown ? userData!.location!.y : null;
+  const opening = useMemo(() => openingView(festival, myX === null || myY === null ? null : { x: myX, y: myY }), [festival, myX, myY]);
+  const mapView = chosenView?.festivalId === festivalId ? chosenView.view : opening;
   const showView = (view: MapView) => setChosenView({ festivalId, view });
   const mapGestures = useMapGestures({ view: mapView, onChange: showView, minZoom: 1, maxZoom: 6 });
   const squadSharingLocation = [userData, ...friendsData.filter((f) => f.squadId && f.squadId === userData?.squadId)].filter((u): u is UserData =>

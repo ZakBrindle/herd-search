@@ -129,6 +129,19 @@ export const closeUpFor = (p: MapPoint, closeUps: MapView[]): number => {
     return best ? closeUps.indexOf(best) : -1;
 };
 
+/** How far the map is zoomed in when it opens on someone and there is no ready-made close-up of where they are: 1.5 = 50% closer. */
+const OPENING_ZOOM = 1.5;
+
+/** What the map shows when it opens: the part around `me`, or the festival's usual view when I am not on this map. */
+export const openingView = ({ closeUps, startCloseUp }: Festival, me: MapPoint | null): MapView => {
+    if (!me || !isInView(me, WHOLE_MAP)) return closeUps[startCloseUp] ?? WHOLE_MAP;
+    const ready = closeUps[closeUpFor(me, closeUps)];
+    if (ready) return ready;
+    const size = 1 / OPENING_ZOOM;
+    const from = (middle: number) => Math.max(0, Math.min(1 - size, middle - size / 2));
+    return { name: '', x: from(me.x), y: from(me.y), size };
+};
+
 /** Which close-up a view amounts to after free dragging and zooming: the nearest one, or -1 when it shows most of the site. */
 export const closeUpNearest = (view: MapView, closeUps: MapView[], sideways = false): number => {
     const same = closeUps.findIndex((v) => v.x === view.x && v.y === view.y && v.size === view.size);

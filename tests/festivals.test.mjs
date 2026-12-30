@@ -5,7 +5,7 @@ import {
     KNOWN_EDITIONS, currentOrNextEdition, festivalForDate, festivalIdOf, resolveFestival, scheduleForFestival, scheduleKey,
 } from '../herd-search-vite/src/festivals/calendar.ts';
 import {
-    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, closeUpNearest, mapImage, mapStyleFor, pointOnPicture, tentPinFor, withTentPin,
+    FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, closeUpNearest, mapImage, mapStyleFor, openingView, pointOnPicture, tentPinFor, withTentPin,
 } from '../herd-search-vite/src/festivals/festivals.ts';
 import { fitView, moveView } from '../herd-search-vite/src/utils/mapView.ts';
 import { isPointInPolygon } from '../herd-search-vite/src/utils/mapGeometry.ts';
@@ -214,6 +214,22 @@ test('close-ups cover every Kendal Calling stage and campsite, and open on the a
     assert.deepEqual(missed, ['Red Gate', 'General Car Park']);
     assert.equal(closeUps[closeUpFor({ x: 0.565, y: 0.6 }, closeUps)].name, 'Arena east');
     assert.deepEqual(FESTIVALS[BH].closeUps, []);
+});
+
+test('the map opens on me, and on the usual view when I am not on it', () => {
+    const bh = FESTIVALS[BH], kc = FESTIVALS[KC];
+    const mine = openingView(bh, { x: 0.5, y: 0.4 });
+    near(mine.size, 2 / 3);
+    near(mine.x + mine.size / 2, 0.5);
+    near(mine.y + mine.size / 2, 0.4);
+    const corner = openingView(bh, { x: 0.98, y: 0.02 });
+    near(corner.x + corner.size, 1);
+    assert.equal(corner.y, 0);
+    for (const nowhere of [null, { x: -0.1, y: 0.2 }]) {
+        assert.equal(openingView(bh, nowhere).size, 1);
+        assert.equal(openingView(kc, nowhere).name, 'Arena west');
+    }
+    assert.equal(openingView(kc, { x: 0.565, y: 0.6 }).name, 'Arena east');
 });
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
