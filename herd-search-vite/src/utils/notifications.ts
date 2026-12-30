@@ -62,6 +62,16 @@ export interface PushEnvironment {
     permission: NotificationPermission | 'unsupported';
 }
 
+/** Asks the phone again first, because the permission can be changed in Android's settings while the app is open. */
+export async function readPushEnvironment(): Promise<PushEnvironment> {
+    if (isNativeApp) {
+        await FirebaseMessaging.checkPermissions()
+            .then(({ receive }) => { nativePermission = toWebPermission(receive); })
+            .catch(() => {});
+    }
+    return getPushEnvironment();
+}
+
 export function getPushEnvironment(): PushEnvironment {
     if (typeof window === 'undefined' || typeof navigator === 'undefined') {
         return {

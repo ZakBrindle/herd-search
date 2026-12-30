@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FaBell } from 'react-icons/fa';
-import { getPushEnvironment, normalizeNotificationPrefs, registerAndSubscribePush, type NotificationPrefs } from '../utils/notifications';
+import { normalizeNotificationPrefs, readPushEnvironment, registerAndSubscribePush, type NotificationPrefs, type PushEnvironment } from '../utils/notifications';
 
 interface Props {
     uid: string;
@@ -12,12 +12,13 @@ interface Props {
 
 /** Shown above the map while this phone cannot receive notifications. Hidden for people who switched them off in Profile. */
 export default function NotificationBanner({ uid, prefs, onMessage, onNeedsInstall }: Props) {
-    const [push, setPush] = useState(getPushEnvironment);
+    const [push, setPush] = useState<PushEnvironment | null>(null); // unknown until the phone has answered
     const [busy, setBusy] = useState(false);
 
     // Permission can change in the phone's settings or in the pop-up window
     useEffect(() => {
-        const refresh = () => setPush(getPushEnvironment());
+        const refresh = () => { readPushEnvironment().then(setPush); };
+        refresh();
         const timer = setInterval(refresh, 5000);
         window.addEventListener('focus', refresh);
         document.addEventListener('visibilitychange', refresh);
@@ -28,6 +29,7 @@ export default function NotificationBanner({ uid, prefs, onMessage, onNeedsInsta
         };
     }, []);
 
+    if (!push) return null;
     const off = push.requiresHomeScreenInstall || (push.isSupported && push.permission !== 'granted');
     if (!off || !normalizeNotificationPrefs(prefs).enabled) return null;
 
@@ -36,7 +38,7 @@ export default function NotificationBanner({ uid, prefs, onMessage, onNeedsInsta
         setBusy(true);
         const result = await registerAndSubscribePush(uid).catch(() => ({ ok: false, reason: undefined }));
         setBusy(false);
-        setPush(getPushEnvironment());
+        setPush(await readPushEnvironment());
         onMessage(result.ok ? 'Notifications are on. You can choose which ones you get in Profile.' : result.reason || 'Notifications could not be turned on. Try again.');
     };
 
