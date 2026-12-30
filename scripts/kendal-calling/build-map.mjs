@@ -1,6 +1,6 @@
 // Draws the Kendal Calling maps, stage badges and water overlay. All artwork here is original: shapes and words only,
 // with no festival logos or artwork. Roads and woods follow OpenStreetMap (© OpenStreetMap contributors, ODbL).
-// Run: node scripts/kendal-calling/build-map.mjs   (needs the npm packages in herd-search-vite; fonts come from Windows)
+// Run: node scripts/kendal-calling/build-map.mjs   (add "night" to redraw only the night map; needs the npm packages in herd-search-vite; fonts come from Windows)
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -149,6 +149,30 @@ const SPRITES = {
     gate: `${shadow(24, 5, 0, 2)}<path d="M-22 2V-28H-14V2ZM14 2V-28H22V2Z" fill="#9a6538" ${ink}/><path d="M-26-26H26V-38H-26Z" fill="#c98f4e" ${ink}/><path d="M-22-38L-16-46L-10-38M-6-38L0-46L6-38M10-38L16-46L22-38" fill="#d6452f" ${ink}/>`,
 };
 
+// --- What shines at night, drawn over the darkened sprites in the same coordinates ---
+const WARM = '#ffd27a', HOT = '#fff0c2';
+const bulbs = (pts, color = HOT, r = 1.3) => pts.map(([x, y]) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="${color}"/>`).join('');
+const along = (n, fn) => Array.from({ length: n }, (_, i) => fn(i / (n - 1)));
+const pane = (path, color = WARM) => `<path d="${path}" fill="${color}" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>`;
+const tentLamp = (color) => `${pane('M-15 4V-13Q0-22 15-13V4Q0 6-15 4Z', color)}<path d="M-7 4V-8Q0-14 7-8V4Z" fill="${HOT}" opacity=".75"/>${bulbs(along(9, (t) => [-46 + 92 * t, -19]))}`;
+const LAMPS = {
+    'main-stage': `<path d="M-48-4V-46H48V-4Z" fill="url(#screen)"/><path d="M-34-46L-44-4H-26ZM-12-46L-22-4H-4ZM12-46L4-4H22ZM34-46L26-4H44Z" fill="#fff" opacity=".2"/><path d="M-24-34H24V-20H-24Z" fill="#ffd9f4" opacity=".55"/>
+        <path d="M-16-4V-13M0-4V-15M16-4V-13" stroke="#1a0f2a" stroke-width="4.5" stroke-linecap="round"/><path d="M-16-17V-17M0-19V-19M16-17V-17" stroke="#1a0f2a" stroke-width="5" stroke-linecap="round"/><path d="M-48-4H48" stroke="#1a0f2a" stroke-width="2"/>${bulbs(along(11, (t) => [-44 + 88 * t, -45]), '#fff', 1.6)}`,
+    parklands: tentLamp('#ffb055'), 'calling-out': tentLamp('#ff8f6b'), roots: tentLamp('#ffc65a'), 'kids-calling': tentLamp('#e6a8ff'),
+    'chai-wallahs': `${pane('M-28-6Q0-20 28-6V2Q0-6-28 2Z', '#ffab8a')}${bulbs(along(9, (t) => [-30 + 60 * t, -18 - 6 * Math.sin(t * Math.PI)]))}`,
+    'town-hall': `${pane('M-36-20H-29V-9H-36Z')}${pane('M29-20H36V-9H29Z')}${pane('M-4 0V-17Q0-22 4-17V0Z')}${bulbs([[0, -44]], HOT, 3)}${bulbs(along(8, (t) => [-24 + 48 * t, -38]))}`,
+    soapbox: `${pane('M-12-1V-18H12V-1Q0-6-12-1Z', '#ff9a6a')}${bulbs(along(9, (t) => [-26 * Math.cos(t * Math.PI), -26 - 17 * Math.sin(t * Math.PI)]))}`,
+    'desert-island-disco': `${pane('M-13 0V-18Q0-28 13-18V0Z', '#58e6e2')}${pane('M-34-4V-18H-20V-4Z')}${pane('M20-4V-18H34V-4Z')}<circle cy="-43" r="8" fill="#dff8ff"/><path d="M-6-43H6M-5-47H5M-5-39H5M-3-50V-36M3-50V-36" stroke="#6fa9b8" stroke-width=".9"/><path d="M0-57V-61M-13-49L-17-51M13-49L17-51M-13-37L-17-35M13-37L17-35" stroke="#dff8ff" stroke-width="1.5" stroke-linecap="round"/>`,
+    picturehouse: `${pane('M-20-30H20V-18H-20Z', HOT)}<path d="M-15-26H15M-11-22H11" stroke="#8a3a5c" stroke-width="1.8"/>${pane('M-9 0V-14H9V0Z', '#ff9ccb')}${pane('M-34-4V-16H-26V-4Z')}${pane('M26-4V-16H34V-4Z')}${bulbs(along(9, (t) => [-22 * Math.cos(t * Math.PI), -34 - 9 * Math.sin(t * Math.PI)]))}`,
+    'tim-peaks': `${pane('M-28-15H-14V-6H-28Z')}${pane('M14-15H28V-6H14Z')}<path d="M-21-15V-6M21-15V-6" stroke="${INK}" stroke-width="1.2"/>${pane('M-7 0V-17H7V0Z', '#ffbe62')}${bulbs(along(10, (t) => [-40 + 80 * t, -19]))}`,
+    woodlands: `${pane('M-26 0V-28L0-36L26-28V0Z', '#1d6b52')}<path d="M-20-30L-24 0H-10ZM20-30L24 0H10ZM0-36L-7 0H7Z" fill="#8dffc8" opacity=".6"/>${bulbs(along(9, (t) => [-42 + 84 * t, -30 - 20 * (1 - Math.abs(2 * t - 1))]))}`,
+    oktoberfest: `${pane('M-36-2V-14H-16V-2Z')}${pane('M18-2V-14H36V-2Z')}${bulbs(along(11, (t) => [-45 + 90 * t, -18]))}`,
+    'big-wheel': bulbs(along(21, (t) => [34 * Math.cos(t * 2 * Math.PI), -44 + 34 * Math.sin(t * 2 * Math.PI)]), HOT, 1.7) + bulbs(along(13, (t) => [22 * Math.cos(t * 2 * Math.PI), -44 + 22 * Math.sin(t * 2 * Math.PI)]), '#ff9fc4', 1.4) + bulbs([[0, -44]], HOT, 3),
+    'green-room': `${pane('M-22-13H-12V-5H-22Z')}${pane('M12-13H22V-5H12Z')}${pane('M-6 0V-13H6V0Z')}`,
+    gate: bulbs(along(7, (t) => [-23 + 46 * t, -26])) + bulbs([[-18, -40], [0, -40], [18, -40]], WARM, 1.6),
+    stall: `<path d="M-11-14H11V-7H-11Z" fill="${WARM}"/>${bulbs(along(5, (t) => [-13 + 26 * t, -14]), HOT, 1.1)}`,
+};
+
 // --- Labels ---
 const FONT = 'Cooper Black, Berlin Sans FB Demi, Georgia, serif';
 const COLORS = { stage: ['#b5332c', '#fff3d6'], arena: ['#2c6d6b', '#fff3d6'], entrance: ['#e3a52e', '#33200f'], campsite: ['#fbf0d3', '#40301f'], parking: ['#3c5273', '#fbf0d3'] };
@@ -198,21 +222,24 @@ const strokes = (poly, color, n, len, id, angle) => {
 const wall = (pts, w = 9) => { const path = curve(pts); return `<path d="${path}" fill="none" stroke="#1d160f" stroke-width="${w + 4}" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/><path d="${path}" fill="none" stroke="#6d5f55" stroke-width="${w}"/><path d="${path}" fill="none" stroke="#b9a898" stroke-width="${w - 3.5}" stroke-dasharray="7 2.6 10 2.4 5 2.8" /><path d="${path}" fill="none" stroke="#e0d2c0" stroke-width="1.6" stroke-dasharray="4 9 6 12" transform="translate(-1 -1.6)" opacity=".8"/>`; };
 const track = (pts, w, dash = '') => { const path = curve(pts); return `<path d="${path}" fill="none" stroke="#4b3a22" stroke-width="${w + 3}" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><path d="${path}" fill="none" stroke="#c9ae74" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${dash}/><path d="${path}" fill="none" stroke="#e6d19c" stroke-width="${w * 0.35}" stroke-linecap="round" stroke-dasharray="14 11 6 13" opacity=".8"/>`; };
 const lights = (pts, sag = 12) => {
-    let line = '', bulbs = '';
+    let line = '', dots = '';
     pts.slice(1).forEach((b, i) => {
         const a = pts[i], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 62));
         for (let k = 0; k < n; k++) {
             const p = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], s = p(k / n), e = p((k + 1) / n);
             line += `M${f1(s[0])} ${f1(s[1])}V${f1(s[1] - 22)}Q${f1((s[0] + e[0]) / 2)} ${f1((s[1] + e[1]) / 2 - 22 + sag)} ${f1(e[0])} ${f1(e[1] - 22)}`;
-            for (let q = 1; q < 6; q++) { const t = q / 6, x = s[0] + (e[0] - s[0]) * t, y = s[1] + (e[1] - s[1]) * t - 22 + sag * 2 * t * (1 - t); bulbs += `<circle cx="${f1(x)}" cy="${f1(y)}" r="2" fill="#ffe489" stroke="#6b4a1a" stroke-width=".6"/>`; glow.push([x, y, 7, '#ffd66b', 0.75]); }
+            for (let q = 1; q < 6; q++) { const t = q / 6, x = s[0] + (e[0] - s[0]) * t, y = s[1] + (e[1] - s[1]) * t - 22 + sag * 2 * t * (1 - t); dots += `<circle cx="${f1(x)}" cy="${f1(y)}" r="2" fill="#ffe489" stroke="#6b4a1a" stroke-width=".6"/>`; lamps.push(bulbs([[x, y]], HOT, 1.8)); if (q === 3) glow.push([x, y + 14, 34, '#ffdc9a', 0.6]); }
         }
     });
-    return `<path d="${line}" fill="none" stroke="${INK}" stroke-width="1.8"/>${bulbs}`;
+    return `<path d="${line}" fill="none" stroke="${INK}" stroke-width="1.8"/>${dots}`;
 };
-let glow = []; // lights for the night picture: [x, y, radius, colour, strength]
+let glow = []; // light falling on things at night: [x, y, radius, colour, strength]
+const TENT_GLOW = 21; // tents among trees are hidden, so theirs is left out
+let lamps = []; // the lit things themselves
+const lamp = (id, x, y, s) => lamps.push(g(x, y, s, LAMPS[id]));
 
 function scene({ labels }) {
-    seed = 7; glow = [];
+    seed = 7; glow = []; lamps = [];
     const sprites = []; // [y, svg], drawn back to front
     const add = (y, svg) => sprites.push([y, svg]);
     let ground = `<rect width="${W}" height="${H}" fill="#74a044"/>`;
@@ -262,18 +289,18 @@ function scene({ labels }) {
         scatter(poly, vans ? 27 : posh && id !== 'great-plains' ? 29 : 22, vans ? 10 : 9).filter((p) => (!labels || !underSign(p)) && !nearRoad(p, 13)).forEach(([x, y]) => {
             const s = between(0.72, 0.9);
             add(y, vans ? van(x, y, 0.8) : posh && rand() < (id === 'tangerine-fields' || id === 'great-plains' ? 0.35 : 0.8) ? bell(x, y, s) : tent(x, y, s, id === 'tangerine-fields' ? pick(['#e07a2c', '#e8963a', '#d9622a']) : undefined));
-            if (rand() < 0.45) glow.push([x, y - 5, 19, pick(['#ffb648', '#ff9b45', '#ffd66b', '#7fd6ff']), 0.55]);
+            if (rand() < 0.45) glow.push([x, y - 6, TENT_GLOW, pick(['#ffd9a0', '#ffc98a', '#ffe6b8', '#ffdcb0']), 0.95]);
         });
     });
     ZONES.filter((z) => z.kind === 'parking').forEach((z) => { const p = shape(z.id), xs = p.map((q) => q[0]), ys = p.map((q) => q[1]); for (let y = Math.min(...ys) + 12; y < Math.max(...ys); y += 17) for (let x = Math.min(...xs) + 10; x < Math.max(...xs); x += 23) if (inside([x, y], p) && edgeDistance([x, y], p) > 9 && !nearRoad([x, y], 14) && rand() < 0.86) add(y, car(x + between(-2, 2), y, 0.72)); });
     // Village Green stalls and a campfire
     const green = shape('village-green'), [gx, gy] = centre(green);
-    scatter(green, 34, 13).filter(([x, y]) => !(Math.abs(x - gx) < 70 && Math.abs(y - gy) < 22)).forEach(([x, y]) => { add(y, stall(x, y, 0.7)); glow.push([x, y - 8, 24, '#ffc45c', 0.6]); });
+    scatter(green, 34, 13).filter(([x, y]) => !(Math.abs(x - gx) < 70 && Math.abs(y - gy) < 22)).forEach(([x, y]) => { add(y, stall(x, y, 0.7)); lamp('stall', x, y, 0.7); glow.push([x, y - 2, 34, '#ffdc9a', 0.8]); });
 
     // Arena
     STAGES.forEach(([id, p, s]) => { const [x, y] = A(...p); add(y, g(x, y, s, SPRITES[id])); });
-    ENTRANCES.forEach(([, p]) => { const [x, y] = A(...p); add(y, g(x, y, 0.85, SPRITES.gate)); glow.push([x, y - 20, 40, '#ffd66b', 0.7]); });
-    [[490, 398], [530, 402], [570, 398], [610, 395], [700, 385], [725, 410], [465, 405], [545, 372], [590, 372], [735, 480], [735, 460], [500, 520], [455, 505], [610, 270], [625, 245], [420, 270]].map((p) => A(...p)).forEach(([x, y]) => { add(y, stall(x, y, 0.72)); glow.push([x, y - 8, 26, pick(['#ffc45c', '#ff9b6b', '#ffe08a']), 0.65]); });
+    ENTRANCES.forEach(([, p]) => { const [x, y] = A(...p); add(y, g(x, y, 0.85, SPRITES.gate)); lamp('gate', x, y, 0.85); glow.push([x, y - 12, 48, '#ffe0a4', 0.85]); });
+    [[490, 398], [530, 402], [570, 398], [610, 395], [700, 385], [725, 410], [465, 405], [545, 372], [590, 372], [735, 480], [735, 460], [500, 520], [455, 505], [610, 270], [625, 245], [420, 270]].map((p) => A(...p)).forEach(([x, y]) => { add(y, stall(x, y, 0.72)); lamp('stall', x, y, 0.72); glow.push([x, y - 2, 40, pick(['#ffdc9a', '#ffcf9a', '#ffe8b8']), 0.8]); });
     const crowd = [A(440, 215), A(470, 228), A(600, 228), A(600, 262), A(470, 264)];
     scatter(crowd, 9.500, 2).forEach(([x, y]) => { if (!labels || Math.abs(x - A(523, 200)[0]) > 92 || y > A(523, 200)[1] + 38) add(y, person(x, y, between(0.8, 1))); });
     scatter(ARENA, 24, 10).filter((p) => !inside(p, EDEN) && !ARENA_WOODS.some((w) => inside(p, w)) && clearOfStages(p, 56, 24, 4)).forEach(([x, y]) => { add(y, person(x, y, between(0.78, 0.95))); if (rand() < 0.6) add(y + 1, person(x + between(6, 9), y + between(-2, 3), between(0.78, 0.95))); });
@@ -282,13 +309,13 @@ function scene({ labels }) {
     add(A(500, 262)[1] + 4, lights([A(432, 250), A(470, 266)]));
     add(A(700, 520)[1], lights([A(640, 520), A(715, 522), A(795, 518)]));
     add(green[3][1], lights([green[3], green[2], green[1]]));
-    [['green-gate', 0, 10], ['silver-gate', 0, 12], ['red-gate', 0, 6]].forEach(([id, dx, dy]) => { const [x, y] = centre(shape(id)); add(y + dy, g(x + dx, y + dy, 0.85, SPRITES.gate)); glow.push([x + dx, y - 6, 42, '#ffd66b', 0.7]); });
+    [['green-gate', 0, 10], ['silver-gate', 0, 12], ['red-gate', 0, 6]].forEach(([id, dx, dy]) => { const [x, y] = centre(shape(id)); add(y + dy, g(x + dx, y + dy, 0.85, SPRITES.gate)); lamp('gate', x + dx, y + dy, 0.85); glow.push([x + dx, y + dy - 12, 48, '#ffe0a4', 0.85]); });
 
     const drawn = sprites.sort((a, b) => a[0] - b[0]).map((s) => s[1]).join('');
 
     // Coloured stage light for the night picture
     [['main-stage', '#b06bff', 95], ['parklands', '#ff8a3c', 62], ['calling-out', '#ff5a4c', 58], ['woodlands', '#4cf0a0', 58], ['roots', '#ffd24c', 50], ['desert-island-disco', '#3cd8e0', 52], ['chai-wallahs', '#ff9ac0', 48], ['town-hall', '#ffdf9a', 46], ['soapbox', '#ff5f4c', 48], ['picturehouse', '#ff8ac0', 46], ['kids-calling', '#c890ff', 42], ['tim-peaks', '#ffb84c', 48], ['oktoberfest', '#ffd27a', 48], ['big-wheel', '#ffe27a', 48], ['green-room', '#7ae0a0', 36]]
-        .forEach(([id, color, r]) => { const [, p, s] = STAGES.find((i) => i[0] === id), [x, y] = A(...p); glow.push([x, y - 28 * s, r * 1.25, color, 0.95], [x, y - 14 * s, r * 0.5, '#fff2c8', 0.6]); });
+        .forEach(([id, color, r]) => { const [, p, s] = STAGES.find((i) => i[0] === id), [x, y] = A(...p); lamp(id, x, y, s); glow.push([x, y - 22 * s, r * 1.1, '#fff0d8', 0.9], [x, y + 8, r * 1.9, color, 0.85]); });
 
     const signs = labels ? [
         ...STAGES.map(([, p, , lines, off, size = 17], i) => { const [x, y] = A(...p); return sign(x + off[0], y + off[1], lines, ['Big Wheel', 'Green Room'].includes(lines[0]) ? 'arena' : 'stage', size, [-1.5, 1.2, -0.8][i % 3]); }),
@@ -298,7 +325,7 @@ function scene({ labels }) {
         ...[['green-gate', 'Green Gate', 0, 24], ['silver-gate', 'Silver Gate', 0, 25], ['red-gate', 'Red Gate', 78, 0]].map(([id, t, dx, dy]) => { const [x, y] = centre(shape(id)); return sign(x + dx, y + dy, [t], 'entrance', 15); }),
         ...[['west-car-park', ['General', 'Car Park'], 0, 0], ['emperors-car-park', ['Emperors', 'Car Park'], 0, 0], ['deer-lodge-car-park', ['Deer Lodge', 'Car Park'], 0, 0]].map(([id, t, dx, dy]) => { const [x, y] = centre(shape(id)); return sign(x + dx, y + dy, t, 'parking', 13); }),
     ].join('') : '';
-    return { ground, drawn, signs, glow: [...glow] };
+    return { ground, drawn, signs, glow, lamps };
 }
 
 const DEFS = `<filter id="wobble" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="3.2"/></filter>
@@ -310,13 +337,23 @@ const svg = (body, defs = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBo
 const finish = `<rect width="${W}" height="${H}" filter="url(#paint)" opacity=".8"/><rect width="${W}" height="${H}" filter="url(#grain)" opacity=".5"/><rect width="${W}" height="${H}" fill="url(#edge)"/>`;
 
 const day = (s) => svg(`<g filter="url(#wobble)">${s.ground}${s.drawn}</g>${finish}${s.signs}${frame}`);
+/**
+ * The day picture seen by night light. Darkness and lamplight are multiplied into the picture, so lamps bring back its own
+ * colours instead of hanging over it like fog. Only things that shine are painted on top, with a small halo.
+ */
 const night = (s) => {
     const colors = [...new Set(s.glow.map((i) => i[3]))];
-    const defs = colors.map((c, i) => `<radialGradient id="gl${i}"><stop offset="0" stop-color="${c}" stop-opacity=".95"/><stop offset=".35" stop-color="${c}" stop-opacity=".42"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`).join('');
-    const [x, y] = A(523, 200);
-    const beams = [[-60, -150, '#b06bff'], [-25, -170, '#4cc8ff'], [25, -170, '#ff6bb0'], [60, -150, '#b06bff']].map(([dx, dy, c]) => `<path d="M${f1(x + dx * 0.5)} ${f1(y - 62)}L${f1(x + dx * 1.500 - 16)} ${f1(y + dy)}L${f1(x + dx * 1.5 + 16)} ${f1(y + dy)}Z" fill="${c}" opacity=".17"/>`).join('');
-    const lit = s.glow.map(([gx, gy, r, c, o]) => `<circle cx="${f1(gx)}" cy="${f1(gy)}" r="${f1(r)}" fill="url(#gl${colors.indexOf(c)})" opacity="${o}"/>`).join('');
-    return svg(`<g filter="url(#wobble)">${s.ground}${s.drawn}</g>${finish}<rect width="${W}" height="${H}" fill="#0b1230" opacity=".62"/><rect width="${W}" height="${H}" fill="#0a2a1c" opacity=".18"/>${beams}<g style="mix-blend-mode:screen">${lit}</g>${s.signs}${frame}`, defs);
+    const defs = colors.map((c, i) => `<radialGradient id="gl${i}">${[[0, 1], [0.25, 0.8], [0.5, 0.42], [0.75, 0.12], [1, 0]].map(([o, a]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('')}</radialGradient>`).join('')
+        + `<linearGradient id="screen" x2="0" y2="1"><stop offset="0" stop-color="#5a2bd0"/><stop offset=".55" stop-color="#c04be0"/><stop offset="1" stop-color="#ff8ac8"/></linearGradient>
+        <filter id="halo" x="0" y="0" width="100%" height="100%"><feGaussianBlur stdDeviation="4.5"/></filter>
+        <filter id="dusk"><feColorMatrix values=".9 0 0 0 0  0 .87 0 0 0  0 0 .86 0 0  0 0 0 1 0"/></filter>`;
+    const light = s.glow.filter(([gx, gy, r]) => r !== TENT_GLOW || !WOODS.some((w) => inside([gx, gy], w))).map(([gx, gy, r, c, o]) => `<ellipse cx="${f1(gx)}" cy="${f1(gy)}" rx="${f1(r)}" ry="${f1(r * 0.78)}" fill="url(#gl${colors.indexOf(c)})" opacity="${o}" style="mix-blend-mode:screen"/>`).join('');
+    const all = `<rect width="${W}" height="${H}" fill="none"/>`; // so the filters cover the whole picture
+    const shining = `<g filter="url(#wobble)">${all}${s.lamps.join('')}</g>`;
+    return svg(`<g filter="url(#wobble)">${s.ground}${s.drawn}</g>${finish}
+        <g style="mix-blend-mode:multiply"><rect width="${W}" height="${H}" fill="#4a5f8c"/>${light}</g>
+        ${shining}<g filter="url(#halo)" opacity=".6" style="mix-blend-mode:screen">${all}${shining}</g>
+        <g filter="url(#dusk)">${s.signs}</g>${frame}`, defs);
 };
 
 /** A plain picture from above, for people who prefer the satellite style. Drawn, not a photograph. */
@@ -361,7 +398,8 @@ const save = async (markup, name, sizes) => {
 };
 const both = [['', FULL], ['map-compressed/', SMALL]];
 const main = scene({ labels: true }), plain = scene({ labels: false });
-await Promise.all([
+if (process.argv[2] === 'night') await save(night(main), 'Kendal Calling Map Dark.webp', both);
+else await Promise.all([
     save(day(main), 'Kendal Calling Map.webp', both),
     save(night(main), 'Kendal Calling Map Dark.webp', both),
     save(aerial(main.signs), 'Kendal Calling Map Aerial.webp', both),
