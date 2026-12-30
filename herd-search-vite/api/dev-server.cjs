@@ -32,6 +32,7 @@ const ROUTES = {
     '/api/create-checkout-session': 'create-checkout-session.js',
     '/api/verify-checkout-session': 'verify-checkout-session.js',
     '/api/verify-play-purchase': 'verify-play-purchase.js',
+    '/api/verify-apple-purchase': 'verify-apple-purchase.js',
     '/api/restore-purchases': 'restore-purchases.js',
     '/api/clear-pending-payment': 'clear-pending-payment.js',
     '/api/send-notification': 'send-notification.js',

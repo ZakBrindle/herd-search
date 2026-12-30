@@ -1,4 +1,5 @@
 import { TIER_LIMITS, getDb, isActiveSub, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
+import { revokeApple } from './_lib/appleSignIn.js';
 import { childrenOf, deleteChildLogins } from './_lib/children.js';
 import { handleCors } from './_lib/http.js';
 import { endPlanIfOver } from './_lib/plans.js';
@@ -556,6 +557,15 @@ export default async (req, res) => {
                 return res.status(200).json({ user: snap.exists ? { uid: found.uid } : null });
             }
 
+            case 'startAppSession': {
+                // Android signs in with Apple in the phone's own Firebase session. This passes that sign-in to the app's page.
+                const { firebase, auth_time: signedInAt } = authUser.decoded;
+                if (firebase?.sign_in_provider !== 'apple.com' || Date.now() / 1000 - signedInAt > 300) {
+                    throw httpError(403, 'Please sign in with Apple again.');
+                }
+                return res.status(200).json({ token: await admin.auth().createCustomToken(authUser.uid) });
+            }
+
             case 'deleteAccount': {
                 // Full self-service account deletion for GDPR & App Store / Play Store compliance
                 const meRef = db.collection('users').doc(authUser.uid);
@@ -615,10 +625,11 @@ export default async (req, res) => {
                     db.collection('public').doc('user_profiles').collection('users').doc(authUser.uid).delete().catch(() => {}),
                 ]);
 
-                // 4. Delete Firebase Auth account
+                // 4. Disconnect their Apple account, if they use one, then delete the Firebase Auth account
+                const appleDisconnected = await revokeApple(payload.apple);
                 await admin.auth().deleteUser(authUser.uid);
 
-                return res.status(200).json({ deleted: true });
+                return res.status(200).json({ deleted: true, appleDisconnected });
             }
 
             default:

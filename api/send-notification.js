@@ -130,7 +130,6 @@ export async function dispatchPushToUsers({ db, messaging, recipientUids, type, 
             payload: {
                 aps: {
                     sound: 'default',
-                    badge: 1,
                 },
             },
         },
@@ -210,7 +209,7 @@ export default async (req, res) => {
         if (type === 'test') {
             // Allow an authenticated user to send a real end-to-end test push to their own registered device(s)
             targetUids = [authUser.uid];
-            // The Android app asks for time to go to the home screen, because open apps get no tray alert
+            // The phone apps ask for time to go to the home screen, because open apps get no tray alert
             if (req.body.wait === true) await new Promise((done) => setTimeout(done, 7000));
         } else if (squadId && typeof squadId === 'string') {
             const squadSnap = await db.collection('squads').doc(squadId).get();

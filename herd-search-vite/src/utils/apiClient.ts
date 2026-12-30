@@ -23,6 +23,10 @@ export async function apiPost<T = Record<string, unknown>>(
     return post<T>(path, body, { Authorization: `Bearer ${await user.getIdToken()}` });
 }
 
+/** For someone signed in on the phone but not in this page yet, using the phone's own ID token. */
+export const tokenPost = <T>(path: string, body: Record<string, unknown>, idToken: string): Promise<T> =>
+    post<T>(path, body, { Authorization: `Bearer ${idToken}` });
+
 /** For a child's phone, which has no account until its parent has said yes. */
 export const publicPost = <T>(path: string, body: Record<string, unknown>): Promise<T> => post<T>(path, body);
 

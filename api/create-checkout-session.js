@@ -84,7 +84,8 @@ export default async (req, res) => {
         const stripe = new Stripe(apiKey);
         const session = await stripe.checkout.sessions.create({
             payment_method_types: ['card'],
-            customer_email: authUser.email || undefined,
+            // Apple only forwards mail from senders it knows, so a hidden address would never get Stripe's receipt
+            customer_email: authUser.email.endsWith('@privaterelay.appleid.com') ? undefined : authUser.email || undefined,
             line_items: [
                 {
                     price_data: {

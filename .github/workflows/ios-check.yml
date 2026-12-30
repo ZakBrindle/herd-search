@@ -1,0 +1,76 @@
+name: iPhone App Check
+
+# Builds the iPhone app in Apple's simulator and takes a picture of its first screen. It signs and uploads nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/ios-*']
+    paths: ['herd-search-vite/**', '.github/workflows/ios-check.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: herd-search-vite
+    env:
+      VITE_SUPPORT_EMAIL: contact@heavykettle.co.uk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: herd-search-vite/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync ios
+
+      # Made-up values: enough for Firebase to start, so no real settings are needed for this check
+      - name: Add placeholder Firebase settings
+        run: |
+          PLIST=ios/App/App/GoogleService-Info.plist
+          plutil -create xml1 "$PLIST"
+          plutil -insert API_KEY -string "AIza$(printf 'A%.0s' {1..35})" "$PLIST"
+          plutil -insert GOOGLE_APP_ID -string "1:123456789012:ios:0123456789abcdef012345" "$PLIST"
+          plutil -insert GCM_SENDER_ID -string "123456789012" "$PLIST"
+          plutil -insert PROJECT_ID -string "demo-herd" "$PLIST"
+          plutil -insert BUNDLE_ID -string "com.herdsearch.app" "$PLIST"
+          plutil -insert CLIENT_ID -string "123456789012-demo.apps.googleusercontent.com" "$PLIST"
+          plutil -insert REVERSED_CLIENT_ID -string "com.googleusercontent.apps.123456789012-demo" "$PLIST"
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios \
+            GOOGLE_REVERSED_CLIENT_ID=com.googleusercontent.apps.123456789012-demo \
+            CODE_SIGNING_ALLOWED=NO build | tee xcodebuild.log | grep -E "error:|warning: .*App/App|BUILD"
+
+      - name: Open it and take a picture
+        run: |
+          DEVICE=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE"
+          xcrun simctl install "$DEVICE" build-ios/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch "$DEVICE" com.herdsearch.app
+          sleep 25
+          xcrun simctl io "$DEVICE" screenshot first-screen.png
+          xcrun simctl spawn "$DEVICE" launchctl list | grep com.herdsearch.app
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-check
+          path: |
+            herd-search-vite/first-screen.png
+            herd-search-vite/xcodebuild.log
+          if-no-files-found: ignore

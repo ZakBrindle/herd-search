@@ -159,7 +159,7 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
                 return;
             }
 
-            // The Android app cannot put an alert in the tray while it is open, so leave time to go to the home screen
+            // The phone apps do not put an alert in the tray while it is open, so leave time to go to the home screen
             if (isNativeApp) setTestStatus({ ok: true, text: 'Press your home button now. The test arrives in about 8 seconds.' });
             const res = await apiPost<{ success?: boolean; successCount?: number; failureCount?: number }>(
                 '/api/send-notification',
@@ -196,7 +196,7 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
 
     const statusBadge = (() => {
         if (env.requiresHomeScreenInstall) return { text: 'Add to Home Screen (iOS)', color: '#ffb74d' };
-        if (env.permission === 'denied') return { text: 'Blocked in Browser', color: '#cf6679' };
+        if (env.permission === 'denied') return { text: isNativeApp ? 'Blocked in Settings' : 'Blocked in Browser', color: '#cf6679' };
         if (!env.isSupported) return { text: 'Unsupported Browser', color: '#b0b0b0' };
         if (isMasterOn) return { text: 'Active', color: '#03dac6' };
         return { text: 'Off', color: '#b0b0b0' };
@@ -251,7 +251,7 @@ const NotificationSettingsCard: React.FC<NotificationSettingsCardProps> = ({
                             {env.requiresHomeScreenInstall
                                 ? 'Install to Home Screen via Safari Share menu to receive alerts.'
                                 : env.permission === 'denied'
-                                    ? 'Enable notifications in your device or browser site settings.'
+                                    ? isNativeApp ? "Allow notifications for Herd Search in your phone's settings." : 'Enable notifications in your device or browser site settings.'
                                     : 'Receive live squad, chat, and schedule alerts.'}
                         </p>
                     </div>

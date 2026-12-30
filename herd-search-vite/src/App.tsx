@@ -16,10 +16,11 @@ import {
 } from "firebase/firestore";
 import { auth, db } from './firebase';
 import { apiPost, sendPushNotification } from './utils/apiClient';
-import { signInWithGoogle } from './utils/signIn';
-import { isNativeApp, PUBLIC_ORIGIN } from './utils/platform';
-import { buyWithPlay, getPlayPrices, syncPlayPurchases } from './utils/playBilling';
+import { isIosApp, isNativeApp, PUBLIC_ORIGIN } from './utils/platform';
+import { STORE_NAME, buyInApp, getStorePrices, listenForLatePurchases, syncStorePurchases } from './utils/storeBilling';
 import EmailSignIn from './components/EmailSignIn';
+import SignInButtons from './components/SignInButtons';
+import SignInMethods from './components/SignInMethods';
 import {
   getPushEnvironment,
   listenForAlertsWhileOpen,
@@ -50,6 +51,7 @@ import {
 import LocationPicker from './components/LocationPicker';
 import DevStats from './components/DevStats';
 import InstallModal from './components/modals/InstallModal';
+import NameModal from './components/modals/NameModal';
 import PaymentResultModal from './components/modals/PaymentResultModal';
 import QRCode from 'react-qr-code';
 import { Html5Qrcode } from 'html5-qrcode';
@@ -976,8 +978,7 @@ export default function App() {
 
   const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
   const notificationPromptCheckedRef = useRef(false);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
-  const [signInError, setSignInError] = useState<string | null>(null);
+  const [askedForName, setAskedForName] = useState(false);
   const [showMapMenu, setShowMapMenu] = useState(false);
   const [isPlacingTent, setIsPlacingTent] = useState(false);
   const [mapActionModalMode, setMapActionModalMode] = useState<'tent' | 'vote' | null>(null);
@@ -1162,15 +1163,16 @@ export default function App() {
     setLastSubVerify(Date.now());
   }, [currentUser?.uid, userData?.tier]);
 
-  // --- Google Play: finish purchases that were paid for but not granted, and load Google's price ---
+  // --- Google Play and App Store: finish purchases that were paid for but not granted, and load the shop's price ---
   const [personalisePrice, setPersonalisePrice] = useState<string | undefined>();
   const hasProfile = Boolean(userData?.uid);
   useEffect(() => {
     if (!isNativeApp || !currentUser?.uid || !hasProfile) return;
-    syncPlayPurchases(currentUser.uid).catch((err) => console.warn('Play purchase sync failed:', err));
-    getPlayPrices()
+    syncStorePurchases(currentUser.uid).catch((err) => console.warn('Purchase sync failed:', err));
+    getStorePrices()
       .then((prices) => setPersonalisePrice(prices.personalise_package))
-      .catch((err) => console.warn('Play prices unavailable:', err));
+      .catch((err) => console.warn('Shop prices unavailable:', err));
+    return listenForLatePurchases(currentUser.uid);
   }, [currentUser?.uid, hasProfile]);
 
   // --- Payment Pending UI Trigger ---
@@ -1654,12 +1656,12 @@ export default function App() {
     setLoading(true);
     try {
       if (isNativeApp) {
-        const result = await buyWithPlay('personalise_package', currentUser.uid);
+        const result = await buyInApp('personalise_package', currentUser.uid);
         if (result === 'success') {
           setShowPersonaliseModal(false);
           showAlert('Personalise Package unlocked!');
         } else if (result === 'pending') {
-          showAlert('Payment pending. It will unlock as soon as Google confirms it.');
+          showAlert('Payment pending. It will unlock as soon as ' + STORE_NAME + ' confirms it.');
         }
         return;
       }
@@ -1694,7 +1696,7 @@ export default function App() {
     if (!currentUser) return;
     setLoading(true);
     try {
-      await syncPlayPurchases(currentUser.uid).catch(() => 0);
+      await syncStorePurchases(currentUser.uid, true).catch(() => 0);
       const res = await apiPost<{ restored: boolean; restoredPersonalise?: boolean; message?: string }>(
         '/api/restore-purchases',
         {}
@@ -2156,7 +2158,9 @@ export default function App() {
           console.error("Initial GPS request failed:", err);
           setGpsRefreshButtonText(null);
           if (err.code === 1) {
-            showAlert(isNativeApp
+            showAlert(isIosApp
+              ? "Location is turned off for Herd Search.\n\nOpen Settings > Apps > Herd Search > Location and choose 'While Using the App', then try again. You can still use Check In without it."
+              : isNativeApp
               ? "Location is turned off for Herd Search.\n\nOpen Settings > Apps > Herd Search > Permissions > Location and choose 'Allow only while using the app', then try again. You can still use Check In without it."
               : "GPS Permission Denied. \n\nOn iPhone: \n1. Settings > Privacy > Location Services > Ensure 'ON'. \n2. Scroll down to 'Safari Websites' (or this app name if on Home Screen) and set to 'While Using'. \n3. Ensure 'Precise Location' is ON. \n4. Turn off 'Low Power Mode'.");
           } else {
@@ -3709,7 +3713,8 @@ export default function App() {
                   It's built for those of us who love to roam, dance, and explore, but still want to easily <strong style={{ color: '#bb86fc' }}>find the Herd 🐑</strong> for the main stage headliners.
                 </p>
 
-                <div style={{ marginTop: '1.75rem', paddingTop: '1.25rem', borderTop: '1px solid rgba(255,255,255,0.1)', fontSize: '1rem', lineHeight: '1.8', color: '#e0e0e0' }}>
+                {/* Apple does not allow iPhone apps to mention other app shops */}
+                {!isIosApp && <div style={{ marginTop: '1.75rem', paddingTop: '1.25rem', borderTop: '1px solid rgba(255,255,255,0.1)', fontSize: '1rem', lineHeight: '1.8', color: '#e0e0e0' }}>
                   <h4 style={{ margin: '0 0 0.5rem', fontSize: '1.1rem', color: '#fff' }}>Where we are now 🎉</h4>
                   <p style={{ margin: 0, color: '#e0e0e0' }}>
                     Woohoo! We&apos;ve hit a new milestone: Herd Search is now on the <strong style={{ color: '#03dac6' }}>Google Play Store</strong>. We also support a second festival, <strong style={{ color: '#ff79c6' }}>Kendal Calling</strong>!
@@ -3717,7 +3722,7 @@ export default function App() {
                   <p style={{ margin: '1rem 0 0', color: '#e0e0e0' }}>
                     <strong style={{ color: '#bb86fc' }}>Next on the roadmap:</strong> an iOS release for iPhone. 🍎
                   </p>
-                </div>
+                </div>}
 
                 <div style={{ marginTop: '2rem', textAlign: 'center' }}>
                   <button
@@ -3772,50 +3777,7 @@ export default function App() {
           zIndex: 200,
           pointerEvents: 'auto'
         }}>
-          {/* Google Sign-in Button (with redirect fallback for iOS PWA / popup blockers) */}
-          <button
-            type="button"
-            disabled={authSubmitting}
-            onClick={async () => {
-              if (authSubmitting) return;
-              setAuthSubmitting(true);
-              setSignInError(null);
-              try {
-                // Shown here because the usual banner is not drawn on the signed-out screen
-                setSignInError(await signInWithGoogle());
-              } finally {
-                setAuthSubmitting(false);
-              }
-            }}
-            className="btn primary-btn"
-            style={{
-              background: 'white',
-              color: '#1a1a1a',
-              border: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '1rem',
-              fontSize: '1.05rem',
-              padding: '14px 28px',
-              minHeight: '48px',
-              borderRadius: '50px',
-              boxShadow: '0 4px 20px rgba(255,255,255,0.15)',
-              marginBottom: '12px',
-              fontWeight: 'bold',
-              width: '100%',
-              maxWidth: '320px',
-              cursor: authSubmitting ? 'not-allowed' : 'pointer',
-              opacity: authSubmitting ? 0.75 : 1,
-              transition: 'transform 0.2s ease, box-shadow 0.2s ease'
-            }}
-          >
-            <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" width="20" />
-            {authSubmitting ? 'Signing in...' : 'Sign in with Google'}
-          </button>
-          {signInError && (
-            <p role="alert" style={{ margin: '0 0 8px', maxWidth: '320px', fontSize: '0.85rem', color: '#ffb4c1', textAlign: 'center' }}>{signInError}</p>
-          )}
+          <SignInButtons />
           <EmailSignIn />
 
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '14px', textAlign: 'center' }}>
@@ -7083,6 +7045,7 @@ export default function App() {
                 <span>💬</span> Contact Support
               </button>
 
+              {currentUser && <SignInMethods user={currentUser} onMessage={showAlert} />}
               <BlockedPeople people={blockedPeople} onMessage={showAlert} />
 
               {/* Admin Only: View All Tickets */}
@@ -8623,6 +8586,9 @@ export default function App() {
       })()}
 
       {/* Install Instructions Modal */}
+      {userData?.displayName === 'Festival Goer' && userData.hasSeenWelcome && !activeModal && !askedForName && (
+        <NameModal uid={userData.uid} onClose={() => setAskedForName(true)} />
+      )}
       {activeModal === 'install' && <InstallModal onClose={() => setActiveModal(null)} />}
 
       {/* Payment Result Modal */}

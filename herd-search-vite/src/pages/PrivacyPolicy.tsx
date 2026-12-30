@@ -56,7 +56,7 @@ export default function PrivacyPolicy() {
         <section style={{ marginBottom: '1.5rem' }}>
           <h2 style={{ fontSize: '1.15rem', color: 'var(--primary)' }}>1. Information We Collect</h2>
           <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-main)' }}>
-            <li><strong>Account Information:</strong> Your display name, email address, and profile photo provided when you sign in with Google or create an account with email (Firebase Authentication).</li>
+            <li><strong>Account Information:</strong> Your display name, email address, and profile photo provided when you sign in with Google or Apple, or create an account with email (Firebase Authentication). Apple does not give us a photo, and lets you hide your real email address from us.</li>
             <li><strong>Location Data:</strong> GPS coordinates or manually selected festival zones, shared only with your approved friends and active squad members. You can pause live tracking or enable Ghost Mode at any time.</li>
             <li><strong>Tent Pin:</strong> Where you put your tent on the map. Only you can see it, unless you turn on Share Tent Location with Friends. Then your friends and squad can see it too, until you turn it off.</li>
             <li><strong>Squad &amp; Social Activity:</strong> Friend connections, squad memberships, squad chat messages, votes, personal festival schedules, and daily festival recap stats.</li>
@@ -78,6 +78,7 @@ export default function PrivacyPolicy() {
             <li><strong>Google Firebase (Auth, Firestore, Cloud Messaging):</strong> Authentication, real-time database storage, and push notifications.</li>
             <li><strong>Stripe:</strong> Payment processing for one-time 30-day squad plans and the Personalise Package. We never see or store your card details.</li>
             <li><strong>Google Play:</strong> Payment processing for purchases made in the Android app. We receive an order reference, never your card details.</li>
+            <li><strong>Apple:</strong> Sign in with Apple, notifications to iPhones, and payment processing for purchases made in the iPhone app. We receive a purchase reference, never your card details.</li>
             <li><strong>Vercel:</strong> Hosting of the web application and secure API endpoints.</li>
           </ul>
         </section>

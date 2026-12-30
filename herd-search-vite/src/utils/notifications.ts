@@ -2,9 +2,9 @@ import { arrayRemove, arrayUnion, doc, updateDoc } from 'firebase/firestore';
 import { getToken, onMessage } from 'firebase/messaging';
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { db, getMessagingSafe } from '../firebase';
-import { isNativeApp } from './platform';
+import { isIosApp, isNativeApp } from './platform';
 
-// Android reports its permission asynchronously, so the last known answer is kept for getPushEnvironment()
+// Phones report their permission asynchronously, so the last known answer is kept for getPushEnvironment()
 let nativePermission: NotificationPermission = 'default';
 const toWebPermission = (receive: string): NotificationPermission =>
     receive === 'granted' ? 'granted' : receive === 'denied' ? 'denied' : 'default';
@@ -19,9 +19,9 @@ if (isNativeApp) {
     }).catch(() => {});
 }
 
-/** Gets this phone's token from Android. The channel ID matches the one the server sends to. */
+/** Gets this phone's token. Android also needs a channel, whose ID matches the one the server sends to. */
 async function getNativeToken(): Promise<string> {
-    await FirebaseMessaging.createChannel({ id: 'herd_search_alerts', name: 'Squad and friend alerts', importance: 4 });
+    if (!isIosApp) await FirebaseMessaging.createChannel({ id: 'herd_search_alerts', name: 'Squad and friend alerts', importance: 4 });
     return (await FirebaseMessaging.getToken()).token;
 }
 
@@ -62,7 +62,7 @@ export interface PushEnvironment {
     permission: NotificationPermission | 'unsupported';
 }
 
-/** Asks the phone again first, because the permission can be changed in Android's settings while the app is open. */
+/** Asks the phone again first, because the permission can be changed in the phone's settings while the app is open. */
 export async function readPushEnvironment(): Promise<PushEnvironment> {
     if (isNativeApp) {
         await FirebaseMessaging.checkPermissions()
@@ -155,7 +155,7 @@ export async function registerAndSubscribePush(uid: string): Promise<{
     if (isNativeApp) {
         nativePermission = toWebPermission((await FirebaseMessaging.requestPermissions()).receive);
         if (nativePermission !== 'granted') {
-            return { ok: false, permission: nativePermission, reason: 'Notifications are off. You can allow them in Android Settings > Apps > Herd Search.' };
+            return { ok: false, permission: nativePermission, reason: `Notifications are off. You can allow them in ${isIosApp ? 'Settings > Notifications' : 'Android Settings > Apps'} > Herd Search.` };
         }
         await saveToken(uid, await getNativeToken(), true);
         return { ok: true, permission: 'granted' };

@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { connectAuthEmulator, getAuth } from "firebase/auth";
+import { connectAuthEmulator, getAuth, indexedDBLocalPersistence, initializeAuth } from "firebase/auth";
 import {
     connectFirestoreEmulator,
     getFirestore,
@@ -9,6 +9,7 @@ import {
     type Firestore,
 } from "firebase/firestore";
 import { getMessaging, isSupported, type Messaging } from "firebase/messaging";
+import { isIosApp } from "./utils/platform";
 
 const firebaseConfig = {
     apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyCHt8Z9MuDRK8KYkvcjfi4bvB8LVNZGqkk",
@@ -20,7 +21,8 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+// getAuth also sets up web pop-ups, which never finish loading inside an iPhone app and leave it stuck on start-up
+export const auth = isIosApp ? initializeAuth(app, { persistence: indexedDBLocalPersistence }) : getAuth(app);
 
 // Enable IndexedDB offline persistence for weak festival signal, with safe fallback in private browsing
 let firestoreInstance: Firestore;

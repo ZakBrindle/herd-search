@@ -48,3 +48,14 @@ next-env.d.ts
 serviceAccountKey.json
 set-developer-claim.js
 firestore.rules
+
+# Apple keys and signing files, and the app settings files Firebase gives you
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+
+# Written by the Firebase test tools
+*-debug.log

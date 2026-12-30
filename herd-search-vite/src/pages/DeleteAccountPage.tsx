@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiPost } from '../utils/apiClient';
 import { SUPPORT_EMAIL } from '../utils/platform';
+import { backedOut, confirmWithApple, usesProvider } from '../utils/signIn';
 
 export default function DeleteAccountPage() {
   const { currentUser, signOut } = useAuth();
@@ -10,15 +11,32 @@ export default function DeleteAccountPage() {
   const [confirmText, setConfirmText] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [disconnectApple, setDisconnectApple] = useState(false);
+  const usesApple = Boolean(currentUser && usesProvider(currentUser, 'apple.com'));
 
   const handleSelfDelete = async () => {
-    if (confirmText.trim().toUpperCase() !== 'DELETE' || deleting) return;
+    if (!currentUser || confirmText.trim().toUpperCase() !== 'DELETE' || deleting) return;
     setDeleting(true);
     setErrorMsg(null);
     try {
-      await apiPost('/api/squad-actions', { action: 'deleteAccount' });
+      let apple: Awaited<ReturnType<typeof confirmWithApple>> | undefined;
+      if (usesApple) {
+        try {
+          apple = await confirmWithApple(currentUser);
+        } catch (err) {
+          if (backedOut(err)) {
+            setErrorMsg('Nothing has been deleted. Please confirm with Apple to delete your account.');
+            setDeleting(false);
+            return;
+          }
+          // A problem at Apple must not stop someone deleting their account
+          console.error('Could not confirm with Apple:', err);
+        }
+      }
+      const { appleDisconnected } = await apiPost<{ appleDisconnected?: boolean }>('/api/squad-actions', { action: 'deleteAccount', apple });
+      if (usesApple && !appleDisconnected) setDisconnectApple(true);
       await signOut().catch(() => {});
-      navigate('/', { replace: true });
+      if (!usesApple || appleDisconnected) navigate('/', { replace: true });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Account deletion failed. Please try again or email support.');
       setDeleting(false);
@@ -82,7 +100,13 @@ export default function DeleteAccountPage() {
             Deleting your account permanently removes your profile, location history, schedule, friendships, tent pin, squad memberships and any child accounts you added. This action cannot be undone.
           </p>
 
-          {currentUser && (
+          {disconnectApple && (
+            <p role="status" style={{ border: '1px solid var(--secondary)', borderRadius: '12px', padding: '1rem' }}>
+              <strong>Your account has been deleted.</strong> We could not disconnect Herd Search from your Apple account. To do it yourself, open <strong>Settings</strong> on your iPhone, tap your name, then <strong>Sign in with Apple</strong>, choose Herd Search and tap <strong>Delete</strong>. You can also do it at account.apple.com.
+            </p>
+          )}
+
+          {currentUser && !disconnectApple && (
             <div
               style={{
                 background: 'rgba(207, 102, 121, 0.1)',
@@ -97,6 +121,10 @@ export default function DeleteAccountPage() {
               </h2>
               <p style={{ margin: '0 0 1rem', fontSize: '0.9rem', color: 'var(--text-main)' }}>
                 Signed in as <strong>{currentUser.email || currentUser.displayName}</strong>. Type <strong>DELETE</strong> below to permanently delete your account right now.
+                {usesApple && ' Apple will ask you to confirm it is you.'}
+              </p>
+              <p style={{ margin: '0 0 1rem', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                Plans do not renew, so you will not be charged again. Any days left on your plan are lost.
               </p>
 
               <label htmlFor="delete-confirm-input" style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.4rem', color: 'var(--text-muted)' }}>

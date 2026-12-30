@@ -6,7 +6,7 @@ import { db } from '../firebase';
 import { PLANS, TIER_LIMITS } from '../constants/plans';
 import { apiPost } from '../utils/apiClient';
 import { isNativeApp } from '../utils/platform';
-import { buyWithPlay, getPlayPrices, syncPlayPurchases } from '../utils/playBilling';
+import { STORE_NAME, buyInApp, getStorePrices, syncStorePurchases } from '../utils/storeBilling';
 import { FaChevronLeft } from 'react-icons/fa';
 
 const UpgradePage = () => {
@@ -16,14 +16,14 @@ const UpgradePage = () => {
     const [loading, setLoading] = useState(false);
     const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
-    // Android only: what Google will charge. Null while loading, empty when Google Play is unavailable.
-    const [playPrices, setPlayPrices] = useState<Record<string, string> | null>(null);
+    // Phone apps only: what the shop will charge. Null while loading, empty when the shop is unavailable.
+    const [storePrices, setStorePrices] = useState<Record<string, string> | null>(null);
 
     useEffect(() => {
         if (!isNativeApp) return;
-        getPlayPrices().then(setPlayPrices).catch((err) => {
-            console.warn('Play prices unavailable:', err);
-            setPlayPrices({});
+        getStorePrices().then(setStorePrices).catch((err) => {
+            console.warn('Shop prices unavailable:', err);
+            setStorePrices({});
         });
     }, []);
 
@@ -68,12 +68,12 @@ const UpgradePage = () => {
 
         try {
             if (isNativeApp) {
-                const result = await buyWithPlay(planId, currentUser.uid);
+                const result = await buyInApp(planId, currentUser.uid);
                 if (result === 'success') {
                     setFeedback({ type: 'success', text: 'You are all set! Your 30 days start now.' });
                     setTimeout(() => navigate('/'), 1200);
                 } else if (result === 'pending') {
-                    setFeedback({ type: 'success', text: 'Payment pending. Your pass starts as soon as Google confirms it.' });
+                    setFeedback({ type: 'success', text: 'Payment pending. Your pass starts as soon as ' + STORE_NAME + ' confirms it.' });
                 }
                 return;
             }
@@ -113,7 +113,7 @@ const UpgradePage = () => {
         setFeedback(null);
 
         try {
-            await syncPlayPurchases(currentUser.uid).catch(() => 0);
+            await syncStorePurchases(currentUser.uid, true).catch(() => 0);
             const res = await apiPost<{
                 restored: boolean;
                 restoredTier?: string | null;
@@ -143,7 +143,7 @@ const UpgradePage = () => {
 
     const visiblePlans = PLANS.filter((p) => {
         if (p.id === 'dev_tier_test' && !userData?.isDev) return false;
-        if (isNativeApp && !playPrices?.[p.id]) return false;
+        if (isNativeApp && !storePrices?.[p.id]) return false;
         if (useSandboxStripe) return true;
         // Show the current plan (to extend it) and anything bigger
         return p.limit >= currentLimit;
@@ -248,9 +248,9 @@ const UpgradePage = () => {
 
             {isNativeApp && visiblePlans.length === 0 && (
                 <p role="status" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                    {playPrices === null
+                    {storePrices === null
                         ? 'Loading plans...'
-                        : 'Plans are unavailable right now. Check that you are signed in to Google Play and online, then try again.'}
+                        : `Plans are unavailable right now. Check that you are signed in to ${STORE_NAME} and online, then try again.`}
                 </p>
             )}
 
@@ -273,7 +273,7 @@ const UpgradePage = () => {
                             {plan.id === 'festival' && <img src="/tier_21_people.png" alt="Festival Group" style={{ width: '100%', height: 'auto', borderRadius: '8px' }} />}
                         </div>
 
-                        <p className="pricing-price">{playPrices?.[plan.id] || plan.price}</p>
+                        <p className="pricing-price">{storePrices?.[plan.id] || plan.price}</p>
                         <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '1rem' }}>
                             Up to {plan.limit} {plan.limit === 1 ? 'Friend' : 'Friends'}
                         </p>
