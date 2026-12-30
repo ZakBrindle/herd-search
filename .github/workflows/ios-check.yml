@@ -1,6 +1,7 @@
 name: iPhone App Check
 
-# Builds the iPhone app in Apple's simulator and takes a picture of its first screen. It signs and uploads nothing.
+# Builds the iPhone app in Apple's simulator and takes a picture of its first screen, then builds it for real iPhones.
+# It sends nothing to Apple.
 on:
   workflow_dispatch:
   push:
@@ -70,6 +71,9 @@ jobs:
           xcrun simctl io "$DEVICE" screenshot first-screen.png
           xcrun simctl spawn "$DEVICE" launchctl list | grep com.herdsearch.app
 
+      - name: Build for real iPhones
+        run: bash ios/scripts/archive.sh 1
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -77,4 +81,5 @@ jobs:
           path: |
             herd-search-vite/first-screen.png
             herd-search-vite/xcodebuild.log
+            herd-search-vite/archive.log
           if-no-files-found: ignore
