@@ -68,7 +68,13 @@ export default function PrivacyPolicy() {
         <section style={{ marginBottom: '1.5rem' }}>
           <h2 style={{ fontSize: '1.15rem', color: 'var(--primary)' }}>2. How We Use Your Data</h2>
           <p style={{ color: 'var(--text-muted)' }}>
-            We use your information strictly to power Herd Search features: showing your location to your chosen squad/friends, delivering squad chat and push alerts you opt into, processing one-time upgrades, and generating your personal festival recap. We never sell your personal or location data to third parties.
+            We use your information to run Herd Search: showing your location to your chosen squad/friends, delivering squad chat and push alerts you opt into, processing one-time upgrades, and generating your personal festival recap. We never sell your personal or location data to third parties, and we do not use it for advertising.
+          </p>
+          <p style={{ color: 'var(--text-muted)' }}>
+            <strong>Understanding how the app is used:</strong> we count things like sign-ups, active users, messages sent, purchases and the busiest festival areas, so we can improve the app. Children are left out of these totals.
+          </p>
+          <p style={{ color: 'var(--text-muted)' }}>
+            <strong>What the Herd Search team can see:</strong> to give support, fix problems and keep people safe, our admin screens list each adult account&rsquo;s name, email address, plan, purchases and activity totals. They do not show where a person is, or what their messages say unless someone reports a message. As we run the database, we could look up stored information directly, but only do so when we need to for support, safety or a legal request.
           </p>
         </section>
 
@@ -86,7 +92,7 @@ export default function PrivacyPolicy() {
         <section style={{ marginBottom: '1.5rem' }}>
           <h2 style={{ fontSize: '1.15rem', color: 'var(--primary)' }}>4. Location Privacy Controls</h2>
           <p style={{ color: 'var(--text-muted)' }}>
-            Your live location is visible only to friends and squad members you explicitly accept. You may switch to manual check-in mode, enable Ghost Mode (masks your location for 1 hour), remove or block friends, or leave a squad at any time.
+            Other people can see your live location only if you have accepted them as a friend or squad member. You may switch to manual check-in mode, enable Ghost Mode (masks your location for 1 hour), remove or block friends, or leave a squad at any time.
           </p>
         </section>
 
@@ -97,7 +103,7 @@ export default function PrivacyPolicy() {
           </p>
           <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-main)' }}>
             <li><strong>What we hold:</strong> the first name or nickname and flag colour the parent chooses, the child's latest location, their squad votes, their settings and, if alerts are on, a notification token. We do not ask for a surname, age, email address or photo. We keep only the latest location, not a history.</li>
-            <li><strong>Who sees it:</strong> everyone in the squad, and nobody else. The parent chooses who is in the squad.</li>
+            <li><strong>Who sees it:</strong> everyone in the squad. The parent chooses who is in the squad. Other users cannot see it, and our admin screens do not show children or where they are.</li>
             <li><strong>When location is shared:</strong> only while Herd Search is open on the child's screen and the parent has a plan. The child always sees a message saying whether they can be seen.</li>
             <li><strong>Who controls it:</strong> the parent sets it up, agrees to it, and can remove the child at any time. That deletes the child's account and information straight away.</li>
             <li><strong>How long we keep it:</strong> until the parent removes the child, leaves the squad or deletes their own account. When the parent's plan ends, the child's account is deleted too.</li>

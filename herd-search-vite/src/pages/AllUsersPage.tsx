@@ -23,7 +23,7 @@ const isEligibleForCrown = (user: any): boolean => {
 };
 import { 
     FaChevronLeft, FaSearch, FaUser, FaUserFriends, 
-    FaMapMarkerAlt, FaClock, FaCheckCircle, FaTimesCircle, 
+    FaClock, FaCheckCircle, FaTimesCircle, 
     FaDollarSign, FaSatellite, FaHistory,
     FaUsers, FaPaperPlane, FaUserPlus, FaComments, FaStar
 } from 'react-icons/fa';
@@ -35,7 +35,6 @@ interface UserAuditData {
     photoURL?: string;
     tier: string;
     lastUpdate?: number;
-    currentArea?: string;
     useGps?: boolean;
     friends?: string[];
     squadId?: string;
@@ -52,6 +51,7 @@ interface UserAuditData {
 
 import { useNavigate } from 'react-router-dom';
 import Avatar from '../components/Avatar';
+import { isChildUid } from '../kids/flags';
 
 const AllUsersPage: React.FC = () => {
     const navigate = useNavigate();
@@ -151,7 +151,8 @@ const AllUsersPage: React.FC = () => {
                 const friendRequestsSnap = await getDocs(collection(db, 'friendRequests'));
                 const messagesSnap = await getDocs(collectionGroup(db, 'messages'));
 
-                setUsers(usersSnap.docs.map(d => ({ uid: d.id, ...d.data() })));
+                // The privacy policy says children, and where anyone is, are not shown here
+                setUsers(usersSnap.docs.filter(d => !isChildUid(d.id)).map(d => ({ uid: d.id, ...d.data() })));
                 setSquads(squadsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
                 setPurchases(purchasesSnap.docs.map(d => d.data()));
                 setSquadInvites(squadInvitesSnap.docs.map(d => d.data()));
@@ -994,7 +995,7 @@ const AllUsersPage: React.FC = () => {
                                                     </h3>
                                                     <p style={{ margin: '2px 0 0 0', fontSize: '0.75rem', color: '#888' }}>
                                                         {sortBy === 'active' ? (
-                                                            <span>Last Active: <strong style={{ color: '#ccc' }}>{formatDateTime(user.lastUpdate)}</strong> &bull; {user.currentArea || 'Unknown'}</span>
+                                                            <span>Last Active: <strong style={{ color: '#ccc' }}>{formatDateTime(user.lastUpdate)}</strong></span>
                                                         ) : (
                                                             <span>Money Spent: <strong style={{ color: '#03dac6' }}>£{user.totalSpent.toFixed(2)}</strong> &bull; {user.purchaseCount} purchases</span>
                                                         )}
@@ -1063,9 +1064,6 @@ const AllUsersPage: React.FC = () => {
                                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', fontSize: '0.8rem' }}>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#aaa' }}>
                                                 <FaClock size={12} /> {formatDateTime(user.lastUpdate)}
-                                            </div>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#aaa' }}>
-                                                <FaMapMarkerAlt size={12} /> {user.currentArea || 'Unknown'}
                                             </div>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: user.useGps ? '#03dac6' : '#ff6b6b' }}>
                                                 {user.useGps ? <FaCheckCircle size={12} /> : <FaTimesCircle size={12} />} GPS {user.useGps ? 'ON' : 'OFF'}
@@ -1175,7 +1173,7 @@ const AllUsersPage: React.FC = () => {
                                                 </h3>
                                                 <p style={{ margin: '2px 0 0 0', fontSize: '0.75rem', color: '#888' }}>
                                                     {sortBy === 'active' ? (
-                                                        <span>Last Active: <strong style={{ color: '#ccc' }}>{formatDateTime(user.lastUpdate)}</strong> &bull; {user.currentArea || 'Unknown'}</span>
+                                                        <span>Last Active: <strong style={{ color: '#ccc' }}>{formatDateTime(user.lastUpdate)}</strong></span>
                                                     ) : (
                                                         <span>Money Spent: <strong style={{ color: '#03dac6' }}>£{user.totalSpent.toFixed(2)}</strong> &bull; {user.purchaseCount} purchases</span>
                                                     )}
@@ -1244,9 +1242,6 @@ const AllUsersPage: React.FC = () => {
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', fontSize: '0.8rem' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#aaa' }}>
                                             <FaClock size={12} /> {formatDateTime(user.lastUpdate)}
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#aaa' }}>
-                                            <FaMapMarkerAlt size={12} /> {user.currentArea || 'Unknown'}
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: user.useGps ? '#03dac6' : '#ff6b6b' }}>
                                             {user.useGps ? <FaCheckCircle size={12} /> : <FaTimesCircle size={12} />} GPS {user.useGps ? 'ON' : 'OFF'}

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { collection, getDocs, type DocumentData, collectionGroup } from 'firebase/firestore';
 import { db } from '../firebase';
 import { 
-    FaMapMarkerAlt, FaChartBar, FaGlobe, FaTimes, 
+    FaMapMarkerAlt, FaChartBar, FaTimes, 
     FaCalendarAlt, FaFileInvoiceDollar, FaUsers,
     FaUser
 } from 'react-icons/fa';
@@ -11,6 +11,7 @@ import {
     PieChart, Pie, Cell, LineChart, Line
 } from 'recharts';
 import Avatar from './Avatar';
+import { isChildUid } from '../kids/flags';
 
 type Tier = 'free' | 'basic' | 'standard' | 'premium' | 'festival' | 'dev_tier_test';
 
@@ -32,15 +33,13 @@ type UserData = {
 
 type Props = {
     onClose: () => void;
-    currentMapFilter: '5m' | '30m' | '1h' | '24h' | null;
-    onSetMapFilter: (filter: '5m' | '30m' | '1h' | '24h' | null) => void;
     onOpenBilling: () => void;
     onOpenAllUsers: () => void;
 };
 
 const COLORS = ['#03dac6', '#bb86fc', '#cf6679', '#018786', '#3700b3', '#ffc107', '#ff6b6b'];
 
-export default function DevStats({ onClose, currentMapFilter, onSetMapFilter, onOpenBilling, onOpenAllUsers }: Props) {
+export default function DevStats({ onClose, onOpenBilling, onOpenAllUsers }: Props) {
     const [users, setUsers] = useState<UserData[]>([]);
     const [squads, setSquads] = useState<DocumentData[]>([]);
     const [messages, setMessages] = useState<DocumentData[]>([]);
@@ -58,7 +57,8 @@ export default function DevStats({ onClose, currentMapFilter, onSetMapFilter, on
                 const messagesSnap = await getDocs(collectionGroup(db, 'messages'));
                 const purchasesSnap = await getDocs(collection(db, 'purchases'));
 
-                setUsers(usersSnap.docs.map(d => ({ uid: d.id, ...d.data() } as UserData)));
+                // The privacy policy says children are left out of these totals
+                setUsers(usersSnap.docs.filter(d => !isChildUid(d.id)).map(d => ({ uid: d.id, ...d.data() } as UserData)));
                 setSquads(squadsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
                 setMessages(messagesSnap.docs.map(d => d.data()));
                 setPurchases(purchasesSnap.docs.map(d => d.data()));
@@ -275,7 +275,7 @@ export default function DevStats({ onClose, currentMapFilter, onSetMapFilter, on
                     ))}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                     <button
                         onClick={onOpenBilling}
                         style={{
@@ -315,32 +315,7 @@ export default function DevStats({ onClose, currentMapFilter, onSetMapFilter, on
                     >
                         <FaUsers /> Users
                     </button>
-
-                    <button
-                        onClick={() => onSetMapFilter(currentMapFilter ? null : '1h')}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '8px',
-                            background: currentMapFilter ? 'rgba(3, 218, 198, 0.2)' : 'rgba(255,255,255,0.05)',
-                            border: currentMapFilter ? '1px solid #03dac6' : '1px solid rgba(255,255,255,0.1)',
-                            color: currentMapFilter ? '#03dac6' : '#aaa',
-                            padding: '12px',
-                            borderRadius: '14px',
-                            cursor: 'pointer',
-                            fontSize: '0.85rem',
-                            fontWeight: 'bold'
-                        }}
-                    >
-                        <FaGlobe /> Overlay
-                    </button>
                 </div>
-                {currentMapFilter && (
-                    <div style={{ textAlign: 'center', fontSize: '0.75rem', color: '#ff6b6b', fontWeight: '500' }}>
-                        Overlay is Active. Close stats to view on map.
-                    </div>
-                )}
             </div>
 
             {/* Metrics Grid */}

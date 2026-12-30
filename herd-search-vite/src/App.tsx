@@ -513,7 +513,6 @@ export default function App() {
   // Dev Features
   const [showDevStats, setShowDevStats] = useState(false);
   const [showAdminBilling, setShowAdminBilling] = useState(false);
-  const [devMapFilterDuration, setDevMapFilterDuration] = useState<'5m' | '30m' | '1h' | '24h' | null>(null);
   const [billingHistory, setBillingHistory] = useState<any[]>([]);
 
   const page1Ref = useRef<HTMLDivElement>(null);
@@ -543,7 +542,6 @@ export default function App() {
       }
     }
   };
-  const [allUsersOnMap, setAllUsersOnMap] = useState<UserData[]>([]);
   const [upgradesEnabled, setUpgradesEnabled] = useState(true);
   const [chatEnabled, setChatEnabled] = useState(true);
   const [chatHourlyLimit, setChatHourlyLimit] = useState<string>('10');
@@ -717,36 +715,6 @@ export default function App() {
 
     return () => unsub();
   }, [currentUser?.uid]);
-
-  // Dev Mode: Fetch all users for map overlay
-  useEffect(() => {
-    if (!devMapFilterDuration) {
-      setAllUsersOnMap([]);
-      return;
-    }
-
-    const fetchAllUsers = async () => {
-      try {
-        const snap = await getDocs(collection(db, 'users'));
-        const now = Date.now();
-        let durationMs = 0;
-        switch (devMapFilterDuration) {
-          case '5m': durationMs = 5 * 60 * 1000; break;
-          case '30m': durationMs = 30 * 60 * 1000; break;
-          case '1h': durationMs = 60 * 60 * 1000; break;
-          case '24h': durationMs = 24 * 60 * 60 * 1000; break;
-        }
-
-        const active = snap.docs
-          .map((d: any) => d.data() as UserData)
-          .filter((u: any) => u.lastUpdate && (now - u.lastUpdate < durationMs));
-
-        setAllUsersOnMap(active);
-      } catch (e) { console.error("Dev Map Fetch Error:", e); }
-    };
-
-    fetchAllUsers();
-  }, [devMapFilterDuration]);
 
   // --- WRAPPED LOGIC: Helpers & Effects ---
   const getFestivalDate = (timestamp: number = Date.now()): string => {
@@ -3101,34 +3069,6 @@ export default function App() {
     }
   }, [activeTab]);
 
-  // --- DEV: Fetch All Users for Map ---
-  useEffect(() => {
-    if (!isDevMode || !devMapFilterDuration) {
-      setAllUsersOnMap([]);
-      return;
-    }
-
-    // Subscribe to ALL users (Costly, but only for dev mode)
-    const q = query(collection(db, 'users'));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const users = snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() })) as UserData[];
-
-      const now = Date.now();
-      let durationMs = 0;
-      switch (devMapFilterDuration) {
-        case '5m': durationMs = 5 * 60 * 1000; break;
-        case '30m': durationMs = 30 * 60 * 1000; break;
-        case '1h': durationMs = 60 * 60 * 1000; break;
-        case '24h': durationMs = 24 * 60 * 60 * 1000; break;
-      }
-
-      const filtered = users.filter(u => u.lastUpdate && (now - u.lastUpdate < durationMs));
-      setAllUsersOnMap(filtered);
-    });
-
-    return () => unsub();
-  }, [isDevMode, devMapFilterDuration]);
-
 
 
 
@@ -4019,21 +3959,6 @@ export default function App() {
                 <button type="button" onClick={() => setShowDevStats(true)} className="btn" style={{ fontSize: '0.8rem', padding: '6px 10px', background: '#333', color: '#fff' }}>📊 View Stats</button>
               </div>
 
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.9rem', marginBottom: '4px' }}>Show all users active in last:</label>
-                <select
-                  value={devMapFilterDuration || ''}
-                  onChange={(e) => setDevMapFilterDuration(e.target.value as any || null)}
-                  style={{ background: '#333', color: 'white', border: '1px solid #555', padding: '4px', borderRadius: '4px' }}
-                >
-                  <option value="">-- Only Friends (Default) --</option>
-                  <option value="5m">Last 5 Minutes</option>
-                  <option value="30m">Last 30 Minutes</option>
-                  <option value="1h">Last Hour</option>
-                  <option value="24h">Last 24 Hours</option>
-                </select>
-              </div>
-
               <p>Click on the map to draw areas.</p>
               <button onClick={cancelDrawing} className="btn btn-danger" style={{ padding: '0.25rem 0.5rem' }}>Cancel Drawing</button>
             </div>
@@ -4477,15 +4402,13 @@ export default function App() {
               }
 
               // Friends (in squad, not ghost, not stale)
-              if (!devMapFilterDuration) {
-                const visibleFriends = friendsData.filter((f: any) => 
-                  !!f.location && isOnThisMap(f) &&
-                  f.squadId === userData?.squadId && 
-                  !isLocationStale(f) && 
-                  !(f.ghostMode && f.ghostModeExpiry && f.ghostModeExpiry > Date.now())
-                );
-                visibleMembers.push(...visibleFriends);
-              }
+              const visibleFriends = friendsData.filter((f: any) =>
+                !!f.location && isOnThisMap(f) &&
+                f.squadId === userData?.squadId &&
+                !isLocationStale(f) &&
+                !(f.ghostMode && f.ghostModeExpiry && f.ghostModeExpiry > Date.now())
+              );
+              visibleMembers.push(...visibleFriends);
 
               // 2. Cluster them
               const clusters = clusterUsers(visibleMembers, 0.05 * mapView.size); // 5% of what is on screen
@@ -4638,31 +4561,6 @@ export default function App() {
               });
             })()}
 
-            {/* Dev Mode: All Users Markers */}
-            {devMapFilterDuration && allUsersOnMap.map(u => {
-              if (!u.location || !isOnThisMap(u)) return null;
-              const isFriend = friendsData.some((f: any) => f.uid === u.uid);
-              const isMe = u.uid === userData?.uid;
-              let borderColor = '#999'; // Default
-              if (isMe) borderColor = 'var(--primary)';
-              else if (isFriend) borderColor = 'var(--secondary)';
-
-              return (
-                <div key={u.uid} className={`user-marker size-${userData?.markerSize || 'normal'}`} style={{
-                  left: `${Math.max(0, Math.min(100, u.location.x * 100))}%`,
-                  top: `${Math.max(0, Math.min(100, u.location.y * 100))}%`,
-                  zIndex: isMe ? 20 : 10
-                }}>
-                  <Avatar
-                    photoURL={u.photoURL} name={u.displayName}
-                    className="marker-avatar"
-                    alt={u.displayName}
-                    style={{ borderColor }}
-                  />
-                  <div className="marker-label" style={{ fontSize: '0.6rem' }}>{u.displayName?.split(' ')[0]}</div>
-                </div>
-              );
-            })}
             </div>
 
           </div>
@@ -4886,15 +4784,13 @@ export default function App() {
                     visibleMembers.push(userData);
                   }
 
-                  if (!devMapFilterDuration) {
-                    const visibleFriends = friendsData.filter((f: any) => 
-                      !!f.location && isOnThisMap(f) &&
-                      f.squadId === userData?.squadId && 
-                      !isLocationStale(f) && 
-                      !(f.ghostMode && f.ghostModeExpiry && f.ghostModeExpiry > Date.now())
-                    );
-                    visibleMembers.push(...visibleFriends);
-                  }
+                  const visibleFriends = friendsData.filter((f: any) =>
+                    !!f.location && isOnThisMap(f) &&
+                    f.squadId === userData?.squadId &&
+                    !isLocationStale(f) &&
+                    !(f.ghostMode && f.ghostModeExpiry && f.ghostModeExpiry > Date.now())
+                  );
+                  visibleMembers.push(...visibleFriends);
 
                   const clusters = clusterUsers(visibleMembers, 0.05 * fullscreenView.size);
 
@@ -5042,31 +4938,6 @@ export default function App() {
                   });
                 })()}
 
-                {/* Dev Mode: All Users Markers */}
-                {devMapFilterDuration && allUsersOnMap.map(u => {
-                  if (!u.location || !isOnThisMap(u)) return null;
-                  const isFriend = friendsData.some((f: any) => f.uid === u.uid);
-                  const isMe = u.uid === userData?.uid;
-                  let borderColor = '#999';
-                  if (isMe) borderColor = 'var(--primary)';
-                  else if (isFriend) borderColor = 'var(--secondary)';
-
-                  return (
-                    <div key={u.uid} className={`user-marker size-${userData?.markerSize || 'normal'}`} style={{
-                      left: `${Math.max(0, Math.min(100, u.location.x * 100))}%`,
-                      top: `${Math.max(0, Math.min(100, u.location.y * 100))}%`,
-                      zIndex: isMe ? 20 : 10
-                    }}>
-                      <Avatar
-                        photoURL={u.photoURL} name={u.displayName}
-                        className="marker-avatar"
-                        alt={u.displayName}
-                        style={{ borderColor }}
-                      />
-                      <div className="marker-label" style={{ fontSize: '0.6rem' }}>{u.displayName?.split(' ')[0]}</div>
-                    </div>
-                  );
-                })}
               </div>
               </div>
 
@@ -8661,8 +8532,6 @@ export default function App() {
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', background: '#121212', zIndex: 3000, overflowY: 'auto' }}>
           <DevStats
             onClose={() => setShowDevStats(false)}
-            currentMapFilter={devMapFilterDuration}
-            onSetMapFilter={setDevMapFilterDuration}
             onOpenBilling={() => {
               setShowDevStats(false);
               setShowAdminBilling(true);
