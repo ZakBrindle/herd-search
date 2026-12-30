@@ -62,6 +62,7 @@ test('a child joins only after the parent has named them and agreed', async () =
     assert.deepEqual((await kids('', 'checkCode', { inviteId, secret })).body, { status: 'waiting' });
     assert.equal((await kids('mum', 'approve', { inviteId, name: 'Daisy', color: 'blue' })).status, 400, 'must agree');
     assert.equal((await kids('mum', 'approve', { inviteId, name: ' ', color: 'blue', agreed: true })).status, 400);
+    assert.equal((await kids('mum', 'approve', { inviteId, name: 'Shithead', color: 'blue', agreed: true })).status, 400, 'offensive name');
     assert.equal((await kids('mum', 'approve', { inviteId, name: 'Daisy', color: 'plaid', agreed: true })).status, 400);
     assert.equal((await kids('eve', 'approve', { inviteId, name: 'Daisy', color: 'blue', agreed: true })).status, 409, 'someone else\'s code');
     assert.equal(logins.size, 0, 'failed attempts leave no sign-ins behind');

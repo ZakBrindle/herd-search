@@ -4,6 +4,7 @@ import { doc, onSnapshot, getDoc, setDoc, updateDoc, collection, addDoc, deleteF
 import { auth, db } from '../firebase';
 import { isChildUid } from '../kids/flags';
 import { getNewAccountName } from '../utils/signIn';
+import { isOffensive } from '../../../api/_lib/cleanText.js';
 import type { StoredTentPin } from '../festivals/festivals';
 import {
     DEFAULT_NOTIFICATION_PREFS,
@@ -100,9 +101,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     const userDoc = await getDoc(userRef);
 
                     if (!userDoc.exists()) {
+                        const name = user.displayName || getNewAccountName();
                         const profileData = {
                             uid: user.uid,
-                            displayName: user.displayName || getNewAccountName() || 'Festival Goer',
+                            displayName: name && !isOffensive(name) ? name : 'Festival Goer',
                             email: user.email?.toLowerCase() || '',
                             photoURL: user.photoURL || '',
                             tier: 'free' as Tier,

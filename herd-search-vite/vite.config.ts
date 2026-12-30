@@ -11,6 +11,8 @@ export default defineConfig(({ command, mode }) => {
   return {
   plugins: [react()],
   server: {
+    // The offensive word filter is shared with the server
+    fs: { allow: ['.', '../api/_lib'] },
     proxy: {
       '/api': {
         target: 'http://localhost:3001',

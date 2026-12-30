@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { FaUser } from 'react-icons/fa';
 import { db } from '../../firebase';
+import { isOffensive } from '../../../../api/_lib/cleanText.js';
 import Popup from '../Popup';
 
 /** For people whose name we never got. Apple only sends it the first time, and lets people leave it out. */
@@ -14,6 +15,7 @@ export default function NameModal({ uid, onClose }: { uid: string; onClose: () =
         e.preventDefault();
         const displayName = name.trim();
         if (!displayName || busy) return;
+        if (isOffensive(displayName)) return setError('Please choose a different name.');
         setBusy(true);
         setError(null);
         try {

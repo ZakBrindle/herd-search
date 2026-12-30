@@ -5,17 +5,15 @@ import {
   FaMapMarkerAlt, FaCog, FaTrash, FaPencilAlt, FaMap, FaUserFriends, FaUser, FaTimes, FaGhost, FaComments, FaClock, FaChevronDown, FaCheckCircle, FaSync, FaChevronLeft, FaPlus, FaQrcode, FaCamera, FaStar, FaRegStar, FaTint, FaGem, FaUserPlus, FaFirstAid, FaCalendarAlt,
   FaExpand, FaBars, FaVoteYea, FaTag
 } from 'react-icons/fa';
-import {
-  getRedirectResult
-} from "firebase/auth";
 import { useAuth, type UserData, type UserLocation, type Point } from './contexts/AuthContext';
 import SupportSystem from './components/SupportSystem';
 import {
   doc, onSnapshot, setDoc, getDoc, updateDoc, collection,
   query, where, getDocs, addDoc, deleteDoc, type DocumentData, limit, orderBy
 } from "firebase/firestore";
-import { auth, db } from './firebase';
+import { db } from './firebase';
 import { apiPost, sendPushNotification } from './utils/apiClient';
+import { cleanText } from '../../api/_lib/cleanText.js';
 import { isIosApp, isNativeApp, PUBLIC_ORIGIN } from './utils/platform';
 import { STORE_NAME, buyInApp, getStorePrices, listenForLatePurchases, syncStorePurchases } from './utils/storeBilling';
 import EmailSignIn from './components/EmailSignIn';
@@ -184,7 +182,7 @@ const FriendStatus = ({ friend, mySquadId }: { friend: UserData, mySquadId?: str
       // Check if it's not too old (2h)
       const isRecent = !friend.statusTimestamp || (Date.now() - friend.statusTimestamp < STATUS_EXPIRY_MS);
       if (isRecent) {
-        setStatusText(friend.statusMessage);
+        setStatusText(cleanText(friend.statusMessage));
         return;
       }
     }
@@ -1027,11 +1025,6 @@ export default function App() {
   // Check for payment return from Stripe & Deep Links
   // --- TASK A: TRAP PARAMS (Run ONCE on mount) ---
   useEffect(() => {
-    // Handle mobile redirect sign-in result if returning from Google redirect auth
-    getRedirectResult(auth).catch((err) => {
-      console.warn('Google redirect sign-in error:', err);
-    });
-
     const urlParams = new URLSearchParams(window.location.search);
     const paymentIntent = urlParams.get('payment_intent');
     const redirectStatus = urlParams.get('redirect_status');
@@ -5463,7 +5456,7 @@ export default function App() {
 
                     {member.statusMessage && (Date.now() - (member.statusTimestamp || 0) < 2 * 60 * 60 * 1000) && (
                       <p style={{ fontSize: '0.75rem', color: 'var(--primary)', marginTop: '0', fontStyle: 'italic', maxWidth: '180px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        "{member.statusMessage}"
+                        "{cleanText(member.statusMessage)}"
                       </p>
                     )}
                   </div>
@@ -5786,7 +5779,7 @@ export default function App() {
                       </p>
                       {member.statusMessage && (Date.now() - (member.statusTimestamp || 0) < STATUS_EXPIRY_MS) && (
                         <p style={{ fontSize: '0.8rem', color: 'var(--primary)', marginTop: '0', fontStyle: 'italic' }}>
-                          "{member.statusMessage}" <span style={{ color: '#666' }}>
+                          "{cleanText(member.statusMessage)}" <span style={{ color: '#666' }}>
                             ({formatRelativeTime(member.statusTimestamp)})
                           </span>
                         </p>
@@ -7687,7 +7680,7 @@ export default function App() {
                       onChange={(e) => setCurrentStatusInput(e.target.value)}
                       onKeyDown={async (e) => {
                         if (e.key === 'Enter') {
-                          const val = currentStatusInput.trim();
+                          const val = cleanText(currentStatusInput.trim());
                           if (!val) return;
                           try {
                             await updateDoc(getUserDocRef(currentUser!.uid), {
@@ -7711,7 +7704,7 @@ export default function App() {
                     />
                     <button
                       onClick={async () => {
-                        const val = currentStatusInput.trim();
+                        const val = cleanText(currentStatusInput.trim());
                         if (!val) return;
                         try {
                           await updateDoc(getUserDocRef(currentUser!.uid), {
@@ -7749,7 +7742,7 @@ export default function App() {
                       border: '1px solid rgba(255,255,255,0.05)'
                     }}>
                       <div style={{ fontSize: '0.85rem', color: '#aaa', fontStyle: 'italic', flex: 1 }}>
-                        "{userData.statusMessage}"
+                        "{cleanText(userData.statusMessage)}"
                       </div>
                       <button
                         onClick={async () => {

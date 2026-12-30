@@ -1,6 +1,7 @@
 import { randomBytes, randomInt, createHash, randomUUID } from 'node:crypto';
 import { TIER_LIMITS, isActiveSub } from './firebaseAdmin.js';
 import { httpError } from './safety.js';
+import { isOffensive } from './cleanText.js';
 
 /** Child accounts belong to the squad's leader. They have no email, password or photo, only a first name and a flag colour. */
 /** Flag colours. The same list, with the pictures in public/flags, is in herd-search-vite/src/kids/flags.ts. */
@@ -104,6 +105,7 @@ export async function approveChild(admin, db, uid, { inviteId, name, color, agre
 
     const cleanName = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 20);
     if (!cleanName) throw httpError(400, 'Give your child a name.');
+    if (isOffensive(cleanName)) throw httpError(400, 'Please choose a different name.');
     if (!Object.hasOwn(FLAGS, color)) throw httpError(400, 'Choose a colour.');
     if (agreed !== true) throw httpError(400, 'Please confirm that you are their parent or guardian.');
 

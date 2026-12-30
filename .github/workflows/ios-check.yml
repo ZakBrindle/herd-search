@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/ios-*']
-    paths: ['herd-search-vite/**', '.github/workflows/ios-check.yml']
+    paths: ['herd-search-vite/**', 'api/_lib/cleanText.js', '.github/workflows/ios-check.yml']
 
 permissions:
   contents: read

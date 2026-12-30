@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { sendPushNotification } from '../utils/apiClient';
+import { cleanText } from '../../../api/_lib/cleanText.js';
 import type { UserData } from '../contexts/AuthContext';
 import { FaBan, FaComments, FaFlag, FaReply } from 'react-icons/fa';
 import Popup from './Popup';
@@ -384,10 +385,11 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
         const unsubscribe = onSnapshot(
             q,
             (snapshot) => {
-                const msgs = snapshot.docs.map(d => ({
-                    id: d.id,
-                    ...d.data()
-                })) as ChatMessage[];
+                // Cleaned again here, because older versions of the app send messages as they were typed
+                const msgs = snapshot.docs.map(d => {
+                    const msg = d.data() as ChatMessage;
+                    return { ...msg, id: d.id, content: cleanText(msg.content), replyToContent: cleanText(msg.replyToContent) };
+                });
                 setAllMessages(msgs);
                 setLoading(false);
             },
@@ -442,7 +444,7 @@ export default function ChatTab({ userData, squadId, activeVote, onVote, onSelec
         if (e) e.preventDefault();
         if (!newMessage.trim() || !userData || !squadId) return;
 
-        const msgContent = newMessage.trim().slice(0, 1000);
+        const msgContent = cleanText(newMessage.trim().slice(0, 1000));
         setNewMessage('');
 
         const currentReplyTo = replyToMessage;

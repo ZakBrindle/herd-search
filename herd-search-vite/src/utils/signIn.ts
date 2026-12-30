@@ -11,7 +11,6 @@ import {
     signInWithCustomToken,
     signInWithEmailAndPassword,
     signInWithPopup,
-    signInWithRedirect,
     updateProfile,
     type AuthCredential,
     type User,
@@ -19,6 +18,7 @@ import {
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { auth } from '../firebase';
 import { tokenPost } from './apiClient';
+import { isOffensive } from '../../../api/_lib/cleanText.js';
 import { isIosApp, isNativeApp } from './platform';
 
 export type ProviderId = 'google.com' | 'apple.com';
@@ -30,6 +30,10 @@ const errorText = (err: unknown) => `${errorCode(err)} ${(err as Error)?.message
 
 /** True when someone closed the sign-in window. Google's older Android screen says 12501 and iPhones say 1001. */
 export const backedOut = (err: unknown) => /cancell?ed|popup-closed-by-user|\b12501\b|AuthorizationError error 1001\b/i.test(errorText(err));
+
+// Sending people to Google or Apple in the same tab does not work: browsers no longer let the sign-in come back to us
+const noWindow = (err: unknown) => /popup-blocked|operation-not-supported-in-this-environment/.test(errorCode(err));
+const NO_WINDOW = 'Your browser blocked the sign-in window. Tap the button again, or allow pop-ups for this site.';
 
 // Firebase reports the new user as signed in before their name is saved, so AuthContext picks it up from here
 let newAccountName = '';
@@ -86,12 +90,8 @@ export async function signInWith(id: ProviderId): Promise<string | null> {
         }
         return null;
     } catch (err) {
-        const code = errorCode(err);
-        if (!isNativeApp && (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')) {
-            await signInWithRedirect(auth, webProvider(id)).catch(() => {});
-            return null;
-        }
         if (backedOut(err)) return null;
+        if (noWindow(err)) return NO_WINDOW;
         if (/account-exists-with-different-credential|account already exists/i.test(errorText(err))) {
             return `You already have an account with this email. Sign in the way you did before, and you can connect ${NAMES[id]} in Profile.`;
         }
@@ -113,6 +113,7 @@ export async function connectProvider(user: User, id: ProviderId): Promise<strin
         return null;
     } catch (err) {
         if (backedOut(err)) return null;
+        if (noWindow(err)) return NO_WINDOW;
         if (/credential-already-in-use|email-already-in-use/.test(errorCode(err))) {
             return `That ${NAMES[id]} account already has its own Herd Search account. Delete that one first if you want to connect it here.`;
         }
@@ -162,6 +163,7 @@ export async function signInWithEmail(email: string, password: string, newName: 
     try {
         if (newName !== null) {
             if (!newName.trim()) return 'Please enter your name, so friends can recognise you.';
+            if (isOffensive(newName)) return 'Please choose a different name.';
             if (password.length < 8) return EMAIL_ERRORS['auth/weak-password'];
             newAccountName = newName.trim();
             const { user } = await createUserWithEmailAndPassword(auth, email.trim(), password);

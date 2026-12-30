@@ -1,5 +1,6 @@
 import { getDb, getFirebaseAdmin, verifyFirebaseAuth } from './_lib/firebaseAdmin.js';
 import { handleCors } from './_lib/http.js';
+import { cleanText } from './_lib/cleanText.js';
 
 const TYPE_TO_PREF_KEY = {
     friend_checkin: 'friendCheckIns',
@@ -97,10 +98,10 @@ export async function dispatchPushToUsers({ db, messaging, recipientUids, type, 
         }
     }
 
+    const alert = { title: cleanText(String(title)).slice(0, 120), body: cleanText(String(body)).slice(0, 240) };
     const message = {
         notification: {
-            title: String(title).slice(0, 120),
-            body: String(body).slice(0, 240),
+            ...alert,
         },
         data: stringData,
         tokens,
@@ -109,8 +110,7 @@ export async function dispatchPushToUsers({ db, messaging, recipientUids, type, 
                 Urgency: 'high',
             },
             notification: {
-                title: String(title).slice(0, 120),
-                body: String(body).slice(0, 240),
+                ...alert,
                 icon: '/logo-main.png',
                 badge: '/logo-main.png',
                 tag: stringData.tag || stringData.type,
