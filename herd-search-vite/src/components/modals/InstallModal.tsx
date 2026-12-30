@@ -1,4 +1,5 @@
 import React from 'react';
+import GooglePlayButton from '../GooglePlayButton';
 
 interface InstallModalProps {
     onClose: () => void;
@@ -28,8 +29,10 @@ const InstallModal: React.FC<InstallModalProps> = ({ onClose }) => {
 
                 <div style={{ marginBottom: '20px' }}>
                     <h4 style={{ display: 'flex', alignItems: 'center', gap: '10px', borderBottom: '1px solid #333', paddingBottom: '10px', marginBottom: '15px' }}>
-                        <span style={{ fontSize: '1.5rem', color: '#3ddc84' }}>🤖</span> Android (Chrome)
+                        <span style={{ fontSize: '1.5rem', color: '#3ddc84' }}>🤖</span> Android
                     </h4>
+                    <GooglePlayButton style={{ width: '100%', marginBottom: '15px' }} />
+                    <p style={{ color: '#ccc' }}>Or add the website to your home screen:</p>
                     <ol style={{ lineHeight: '1.8', paddingLeft: '20px' }}>
                         <li>Tap the <strong>Menu</strong> button ⋮ (three dots) in Chrome.</li>
                         <li>Tap <strong>Install App</strong> or <strong>Add to Home screen</strong>.</li>

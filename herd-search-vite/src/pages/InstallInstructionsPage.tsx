@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import GooglePlayButton from '../components/GooglePlayButton';
 import { FaApple, FaAndroid, FaShareSquare, FaEllipsisV, FaArrowLeft, FaBell } from 'react-icons/fa';
 
 export default function InstallInstructionsPage() {
@@ -45,8 +46,10 @@ export default function InstallInstructionsPage() {
                 {/* Android Section */}
                 <div className="card" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
                     <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '0 0 0.75rem', fontSize: '1.15rem', color: '#3ddc84' }}>
-                        <FaAndroid size={22} /> Android (Chrome)
+                        <FaAndroid size={22} /> Android
                     </h2>
+                    <GooglePlayButton style={{ alignSelf: 'stretch', marginBottom: '0.75rem' }} />
+                    <p style={{ margin: '0 0 0.5rem', color: 'var(--text-muted)' }}>Or add the website to your Home Screen:</p>
                     <ol style={{ paddingLeft: '20px', lineHeight: 1.8, color: 'var(--text-muted)', margin: 0 }}>
                         <li>Open this site in <strong>Chrome</strong>.</li>
                         <li>Tap the menu button <FaEllipsisV style={{ verticalAlign: 'middle', color: 'var(--secondary)' }} /> in the top-right corner.</li>

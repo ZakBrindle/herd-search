@@ -4,7 +4,7 @@ import addFriendImg from './assets/addFriend.png';
 import inviteToSquadImg from './assets/inviteToSquad.png';
 import welcomeWaveImg from './assets/welcomeWave.png';
 import {
-  FaMapMarkerAlt, FaCog, FaTrash, FaPencilAlt, FaMap, FaUserFriends, FaUser, FaTimes, FaGhost, FaComments, FaClock, FaChevronDown, FaCheckCircle, FaSync, FaChevronLeft, FaChevronRight, FaPlus, FaQrcode, FaCamera, FaStar, FaRegStar, FaTint, FaGem, FaUserPlus, FaFirstAid, FaCalendarAlt,
+  FaMapMarkerAlt, FaCog, FaTrash, FaPencilAlt, FaMap, FaUserFriends, FaUser, FaTimes, FaGhost, FaComments, FaClock, FaChevronDown, FaCheckCircle, FaSync, FaChevronLeft, FaPlus, FaQrcode, FaCamera, FaStar, FaRegStar, FaTint, FaGem, FaUserPlus, FaFirstAid, FaCalendarAlt,
   FaExpand, FaCompress, FaBars, FaVoteYea
 } from 'react-icons/fa';
 import { getAvatarUrl } from './utils/userUtils';
@@ -55,6 +55,8 @@ import PaymentResultModal from './components/modals/PaymentResultModal';
 import QRCode from 'react-qr-code';
 import { Html5Qrcode } from 'html5-qrcode';
 import ChatTab from './components/ChatTab';
+import SwipePill from './components/SwipePill';
+import GooglePlayButton from './components/GooglePlayButton';
 import SafetyModal, { type SafetyTarget } from './components/modals/SafetyModal';
 import BlockedPeople, { type BlockedPerson } from './components/BlockedPeople';
 import PersonaliseModal from './components/modals/PersonaliseModal';
@@ -3611,13 +3613,13 @@ export default function App() {
           className="hide-scrollbar"
           style={{
             flex: 1,
+            minHeight: 0,
             display: 'flex',
             flexDirection: 'row',
             overflowX: 'auto',
             scrollSnapType: 'x mandatory',
             scrollBehavior: 'smooth',
             width: '100%',
-            height: '100%',
             WebkitOverflowScrolling: 'touch'
           }}
         >
@@ -3632,34 +3634,35 @@ export default function App() {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '40px 24px 180px',
-            boxSizing: 'border-box',
-            overflowY: 'auto'
+            padding: 'min(24px, 2dvh) 24px',
+            boxSizing: 'border-box'
           }}>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
+            {/* On short phones this part scrolls and the buttons below stay in view */}
+            <div className="hide-scrollbar" style={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
               <img
                 src="/logo-main.png"
                 alt="Herd Search"
                 style={{
-                  width: 'min(180px, 35vw)',
+                  width: 'min(180px, 35vw, 15dvh)',
                   height: 'auto',
-                  marginBottom: '1rem',
+                  marginBottom: 'min(1rem, 1.5dvh)',
+                  flexShrink: 0,
                   animation: 'pulsate 3s infinite ease-in-out'
                 }}
               />
-              <h1 className="logo" style={{ fontSize: 'clamp(2.2rem, 8vw, 3.2rem)', marginBottom: '1.5rem', textAlign: 'center' }}>Herd Search</h1>
+              <h1 className="logo" style={{ flexShrink: 0, fontSize: 'clamp(2.2rem, 8vw, 3.2rem)', marginBottom: 'min(1.5rem, 2dvh)', textAlign: 'center' }}>Herd Search</h1>
 
               {/* Subtle Bubble Info */}
               <div style={{
+                flexShrink: 0,
                 maxWidth: '340px',
                 background: 'rgba(255,255,255,0.03)',
-                padding: '20px',
+                padding: 'min(20px, 2dvh) 20px',
                 borderRadius: '24px',
                 border: '1px solid rgba(255,255,255,0.06)',
                 textAlign: 'center',
                 boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.2)',
-                backdropFilter: 'blur(5px)',
-                marginBottom: '2rem'
+                backdropFilter: 'blur(5px)'
               }}>
                 <p style={{ margin: 0, fontSize: '0.9rem', color: '#b0b0b0', lineHeight: '1.6' }}>
                   Keep track of your friends (your Herd), create squads, vote on where to go next & never lose your group in the crowd again.
@@ -3667,35 +3670,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Swipe Indicator 1 — fixed direction & accessible button */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                scrollToSlide(1);
-              }}
-              style={{
-                marginTop: '1rem',
-                padding: '10px 18px',
-                minHeight: '44px',
-                background: 'rgba(255,255,255,0.05)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: '999px',
-                fontSize: '0.8rem',
-                color: 'var(--secondary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                cursor: 'pointer',
-                zIndex: 100,
-                fontWeight: 700,
-                letterSpacing: '0.8px',
-              }}
-            >
-              <span>SWIPE LEFT OR TAP FOR FEATURES</span>
-              <FaChevronRight color="var(--primary)" />
-            </button>
+            <SwipePill label="SWIPE OR TAP FOR FEATURES" onClick={() => scrollToSlide(1)} />
+            <GooglePlayButton style={{ flexShrink: 0, marginTop: '0.75rem' }} />
           </div>
 
           {/* Page 2: Features Section */}
@@ -3708,14 +3684,14 @@ export default function App() {
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'flex-start',
-            padding: '40px 24px 180px',
+            padding: '24px',
             boxSizing: 'border-box',
-            overflowY: 'auto',
             backgroundColor: '#0a0a0a'
           }}>
             <h3 style={{ marginBottom: '1.5rem', textAlign: 'center', fontSize: '1.5rem', color: '#fff', fontWeight: '700' }}>Key Features</h3>
 
-            <div style={{ maxWidth: '600px', margin: '0 auto', width: '100%' }}>
+            {/* Only the list scrolls, so the button below it is always in view */}
+            <div className="hide-scrollbar" style={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto', maxWidth: '600px', margin: '0 auto', width: '100%' }}>
               {[
                 { id: 'map', icon: <FaMap />, title: 'The Map', color: '#03dac6', desc: "Don't lose the group! See where your friends are in real-time on the map." },
                 { id: 'squads', icon: <FaUserFriends />, title: 'Squads', color: '#bb86fc', desc: "Create a Squad and share your live location with each other." },
@@ -3755,29 +3731,7 @@ export default function App() {
               ))}
             </div>
 
-            {/* Swipe Indicator 2 pointing right */}
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
-                scrollToSlide(2);
-              }}
-              style={{
-                marginTop: '2rem',
-                padding: '10px',
-                fontSize: '1.3rem',
-                color: 'var(--primary)',
-                animation: 'bounceRight 2s infinite',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                cursor: 'pointer',
-                zIndex: 100,
-                width: '100%'
-              }}
-            >
-              <FaChevronRight />
-              <span style={{ fontSize: '0.75rem', display: 'block', textAlign: 'center', marginTop: '6px', fontWeight: '700', letterSpacing: '1px', color: 'var(--secondary)' }}>SWIPE RIGHT FOR THE STORY</span>
-            </div>
+            <SwipePill label="SWIPE OR TAP FOR STORY" onClick={() => scrollToSlide(2)} />
           </div>
 
           {/* Page 3: Backstory Section */}
@@ -3790,7 +3744,7 @@ export default function App() {
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'flex-start',
-            padding: '40px 24px 180px',
+            padding: '24px',
             boxSizing: 'border-box',
             overflowY: 'auto',
             background: 'radial-gradient(circle at 50% 30%, rgba(187, 134, 252, 0.15) 0%, rgba(3, 218, 198, 0.05) 50%, #0a0a0a 100%)'
@@ -3832,6 +3786,16 @@ export default function App() {
                   It's built for those of us who love to roam, dance, and explore, but still want to easily <strong style={{ color: '#bb86fc' }}>find the Herd 🐑</strong> for the main stage headliners.
                 </p>
 
+                <div style={{ marginTop: '1.75rem', paddingTop: '1.25rem', borderTop: '1px solid rgba(255,255,255,0.1)', fontSize: '1rem', lineHeight: '1.8', color: '#e0e0e0' }}>
+                  <h4 style={{ margin: '0 0 0.5rem', fontSize: '1.1rem', color: '#fff' }}>Where we are now 🎉</h4>
+                  <p style={{ margin: 0, color: '#e0e0e0' }}>
+                    Woohoo! We&apos;ve hit a new milestone: Herd Search is now on the <strong style={{ color: '#03dac6' }}>Google Play Store</strong>. We also support a second festival, <strong style={{ color: '#ff79c6' }}>Kendal Calling</strong>!
+                  </p>
+                  <p style={{ margin: '1rem 0 0', color: '#e0e0e0' }}>
+                    <strong style={{ color: '#bb86fc' }}>Next on the roadmap:</strong> an iOS release for iPhone. 🍎
+                  </p>
+                </div>
+
                 <div style={{ marginTop: '2rem', textAlign: 'center' }}>
                   <button
                     onClick={(e) => {
@@ -3869,13 +3833,13 @@ export default function App() {
           </div>
         </div>
 
-        {/* Persistent Bottom Sticky Panel */}
+        {/* Sign-in panel. It takes its own space below the pages, so it can never cover their buttons */}
         <div style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          padding: '24px 20px calc(24px + env(safe-area-inset-bottom, 0px))',
+          flexShrink: 0,
+          maxHeight: '100%',
+          overflowY: 'auto',
+          boxSizing: 'border-box',
+          padding: '16px 20px calc(24px + env(safe-area-inset-bottom, 0px))',
           background: 'linear-gradient(180deg, rgba(10,10,10,0) 0%, rgba(10,10,10,0.95) 30%, #0a0a0a 100%)',
           backdropFilter: 'blur(10px)',
           borderTop: '1px solid rgba(255,255,255,0.03)',
