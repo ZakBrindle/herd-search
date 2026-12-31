@@ -105,24 +105,19 @@ export const findNearestArea = <T extends { name: string; polygon: Point[] }>(
 
     for (const area of areas) {
         if (!area.polygon || area.polygon.length === 0) continue;
-        // Check vertices + centroid for closest match
-        let cx = 0;
-        let cy = 0;
-        for (const p of area.polygon) {
-            cx += p.x;
-            cy += p.y;
-            const d = Math.hypot(point.x - p.x, point.y - p.y);
+        // Exact distance to the nearest edge (or vertex) of the area polygon
+        for (let i = 0, j = area.polygon.length - 1; i < area.polygon.length; j = i++) {
+            const a = area.polygon[j];
+            const b = area.polygon[i];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const lenSq = dx * dx + dy * dy;
+            const t = lenSq > 0 ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq)) : 0;
+            const d = Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
             if (d < bestDist) {
                 bestDist = d;
                 bestArea = area;
             }
-        }
-        cx /= area.polygon.length;
-        cy /= area.polygon.length;
-        const centroidDist = Math.hypot(point.x - cx, point.y - cy);
-        if (centroidDist < bestDist) {
-            bestDist = centroidDist;
-            bestArea = area;
         }
     }
 

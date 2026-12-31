@@ -8,7 +8,8 @@ import {
     FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, closeUpFor, closeUpNearest, mapImage, mapStyleFor, openingView, pointOnPicture, tentPinFor, withTentPin,
 } from '../herd-search-vite/src/festivals/festivals.ts';
 import { fitView, moveView } from '../herd-search-vite/src/utils/mapView.ts';
-import { isPointInPolygon } from '../herd-search-vite/src/utils/mapGeometry.ts';
+import { isPointInPolygon, OUT_OF_BOUNDS_DURATION_MS } from '../herd-search-vite/src/utils/mapGeometry.ts';
+import { placeGpsReading } from '../herd-search-vite/src/utils/locate.ts';
 import { EDITIONS, parseScheduleKey, resolveActiveFestivalDay } from '../api/_lib/festivals.js';
 import { mapZones, geoToMap } from '../scripts/kendal-calling/layout.mjs';
 
@@ -265,4 +266,82 @@ test('the arrows know which close-up a dragged view is nearest to', () => {
     });
     assert.equal(closeUpNearest(WHOLE, closeUps), -1);
     assert.equal(closeUpNearest({ ...WHOLE, size: 0.4 }, []), -1);
+});
+
+test('GPS pins out-of-bounds readings to the map edge or corner once confirmed', () => {
+    const store = new Map();
+    const prevStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+    };
+    const toilTrees = {
+        id: 'toil',
+        name: 'Toil Trees',
+        polygon: [{ x: 0.4, y: 0.4 }, { x: 0.6, y: 0.4 }, { x: 0.6, y: 0.6 }, { x: 0.4, y: 0.6 }],
+    };
+    const glamping = {
+        id: 'glamping',
+        name: 'Glamping',
+        polygon: [{ x: 0.02, y: 0.2 }, { x: 0.2, y: 0.2 }, { x: 0.2, y: 0.6 }, { x: 0.02, y: 0.6 }],
+    };
+    const camping = {
+        id: 'camping',
+        name: 'Camping',
+        polygon: [{ x: 0.8, y: 0.4 }, { x: 0.98, y: 0.4 }, { x: 0.98, y: 0.6 }, { x: 0.8, y: 0.6 }],
+    };
+    const areas = [toilTrees, glamping, camping];
+    const checkedInUser = {
+        uid: 'u1',
+        location: { x: 0.5, y: 0.5, festivalId: BH },
+        currentArea: 'Toil Trees',
+        lastKnownArea: 'Toil Trees',
+    };
+    const bhOnly = { [BH]: bhBounds };
+    const t0 = 1_000_000;
+
+    try {
+        // Just past the left edge (inside extended Glamping): checks into Glamping and pins to the left edge
+        const nearLeft = placeGpsReading(53.925, -2.312, checkedInUser, bhOnly, areas, t0);
+        assert.equal(nearLeft.currentArea, 'Glamping');
+        assert.equal(nearLeft.lastKnownArea, 'Glamping');
+        near(nearLeft.location.x, 0.04);
+        near(nearLeft.location.y, 0.5);
+
+        // Outside every polygon but within 500m of the east edge: checks into nearest area (Camping) and pins to right edge
+        const nearRight = placeGpsReading(53.925, -2.288, checkedInUser, bhOnly, areas, t0);
+        assert.equal(nearRight.currentArea, 'Camping');
+        assert.equal(nearRight.lastKnownArea, 'Camping');
+        near(nearRight.location.x, 0.96);
+        near(nearRight.location.y, 0.5);
+
+        // Far west (> 500m): holds last spot during the 5-minute GPS-glitch grace window
+        const briefJump = placeGpsReading(53.925, -2.4, checkedInUser, bhOnly, areas, t0);
+        assert.equal(briefJump.currentArea, 'Toil Trees');
+        assert.deepEqual(briefJump.location, { x: 0.5, y: 0.5, festivalId: BH });
+
+        // After 5 minutes far west: marks Out of bounds and pins to the far-left edge
+        const confirmedWest = placeGpsReading(53.925, -2.4, checkedInUser, bhOnly, areas, t0 + OUT_OF_BOUNDS_DURATION_MS);
+        assert.equal(confirmedWest.currentArea, 'Out of bounds');
+        assert.equal(confirmedWest.lastKnownArea, undefined);
+        near(confirmedWest.location.x, 0.04);
+        near(confirmedWest.location.y, 0.5);
+
+        // Far southwest: pins right to the bottom-left corner
+        const confirmedCorner = placeGpsReading(53.8, -2.4, checkedInUser, bhOnly, areas, t0 + OUT_OF_BOUNDS_DURATION_MS + 1000);
+        assert.equal(confirmedCorner.currentArea, 'Out of bounds');
+        assert.deepEqual(confirmedCorner.location, { x: 0.04, y: 0.96, festivalId: BH });
+
+        // Back inside Toil Trees: clears the out-of-bounds timer and places inside the zone
+        const backInside = placeGpsReading(53.925, -2.3, checkedInUser, bhOnly, areas, t0 + OUT_OF_BOUNDS_DURATION_MS + 2000);
+        assert.equal(backInside.currentArea, 'Toil Trees');
+        assert.equal(backInside.lastKnownArea, 'Toil Trees');
+        near(backInside.location.x, 0.5);
+        near(backInside.location.y, 0.5);
+        assert.equal(store.has('herd_far_oob_since'), false);
+    } finally {
+        if (prevStorage === undefined) delete globalThis.localStorage;
+        else globalThis.localStorage = prevStorage;
+    }
 });

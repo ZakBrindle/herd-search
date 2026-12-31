@@ -1,7 +1,7 @@
-import { festivalIdOf } from '../festivals/calendar';
-import { FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, pointOnPicture, type Calibrations } from '../festivals/festivals';
+import { festivalIdOf } from '../festivals/calendar.ts';
+import { FESTIVALS, areasForFestival, festivalForGps, gpsToMapPoint, pointOnPicture, type Calibrations } from '../festivals/festivals.ts';
 import type { UserData, UserLocation } from '../contexts/AuthContext';
-import { OUT_OF_BOUNDS_DISTANCE_METERS, OUT_OF_BOUNDS_DURATION_MS, distanceOutsideBoundsMeters, findNearestArea, isPointInPolygon } from './mapGeometry';
+import { OUT_OF_BOUNDS_DISTANCE_METERS, OUT_OF_BOUNDS_DURATION_MS, distanceOutsideBoundsMeters, findNearestArea, isPointInPolygon } from './mapGeometry.ts';
 
 type SavedAreas = Parameters<typeof areasForFestival>[0];
 
@@ -14,7 +14,7 @@ export interface LocationUpdate {
 }
 
 const FAR_KEY = 'herd_far_oob_since';
-/** Edge of the map, for someone just past it. */
+/** Edge of the map, for someone outside it. */
 const nudgeOn = (p: { x: number; y: number }) => ({ x: Math.max(0.04, Math.min(0.96, p.x)), y: Math.max(0.04, Math.min(0.96, p.y)) });
 
 /**
@@ -48,17 +48,17 @@ export function placeGpsReading(lat: number, lon: number, user: UserData, calibr
     }
 
     const nearestArea = findNearestArea(point, areas)?.name || festival.edgeArea;
-    // Outside every area but near the site, such as by the Glamping edge: stay at the last known area
+    // Outside every area but within 500m of the site: check into the nearest area, pinned to the edge if off the picture
     if (distanceOutsideBoundsMeters(lat, lon, bounds) < OUT_OF_BOUNDS_DISTANCE_METERS) {
         localStorage.removeItem(FAR_KEY);
-        return save(lastArea ?? nearestArea, onPicture(point) ? point : lastSpot ?? nudgeOn(point), !lastArea);
+        return save(nearestArea, onPicture(point) ? point : nudgeOn(point), true);
     }
 
     // Well outside: has to last 5 minutes before it counts, because GPS can jump
     const farSince = Number(localStorage.getItem(FAR_KEY) || 0) || now;
     localStorage.setItem(FAR_KEY, String(farSince));
     const isOut = now - farSince >= OUT_OF_BOUNDS_DURATION_MS || cameFromOther;
-    return save(isOut ? 'Out of bounds' : lastArea ?? nearestArea, lastSpot ?? nudgeOn(point), false);
+    return save(isOut ? 'Out of bounds' : lastArea ?? nearestArea, isOut ? nudgeOn(point) : lastSpot ?? nudgeOn(point), false);
 }
 
 /** Someone checking in by hand is drawn in the middle of the area they chose. */
